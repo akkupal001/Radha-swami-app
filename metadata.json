@@ -1,0 +1,6 @@
+{
+  "name": "Radha Swami Ji",
+  "description": "Digital ledger (Khata), stock & inventory manager, POS billing, and owner sticky notes for Radha Swami General and Kirana Store.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

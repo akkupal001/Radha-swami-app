@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Radha Swami Ji</string>
+    <string name="store_full_name">Radha Swami General and Kirana Store</string>
+    <string name="store_name_hindi">राधा स्वामी जनरल एवं किराना स्टोर</string>
+    <string name="store_owner">Arjun Singh</string>
+    <string name="store_phone">6397717298</string>
+    <string name="store_address">Rati ka Nagla, Hasayan, Hathras</string>
+    <string name="bill_footer">Thank you for shopping with us!</string>
+</resources>
