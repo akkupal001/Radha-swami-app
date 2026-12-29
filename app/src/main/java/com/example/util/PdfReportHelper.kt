@@ -104,10 +104,92 @@ object PdfReportHelper {
         }
     }
 
+    fun buildTransactionSmsMessage(
+        partyName: String,
+        type: TransactionType,
+        amount: Double,
+        updatedNetBalance: Double,
+        note: String = "",
+        isHindi: Boolean = false
+    ): String {
+        val isUdhar = type == TransactionType.UDHAR
+        val balTextEn = when {
+            updatedNetBalance > 0.0 -> "Updated Pending Udhar: ${formatRupees(updatedNetBalance)}"
+            updatedNetBalance < 0.0 -> "Advance Balance: ${formatRupees(-updatedNetBalance)}"
+            else -> "Account Balance: Settled (₹0)"
+        }
+        val balTextHi = when {
+            updatedNetBalance > 0.0 -> "कुल बाकी उधार: ${formatRupees(updatedNetBalance)}"
+            updatedNetBalance < 0.0 -> "अग्रिम जमा राशि: ${formatRupees(-updatedNetBalance)}"
+            else -> "हिसाब बराबर (₹0)"
+        }
+        return if (isHindi) {
+            buildString {
+                appendLine("नमस्ते $partyName जी,")
+                if (isUdhar) {
+                    appendLine("${StoreInfo.NAME_HI} से आपके खाते में ${formatRupees(amount)} उधार जोड़ा गया है।")
+                } else {
+                    appendLine("${StoreInfo.NAME_HI} में आपका ${formatRupees(amount)} भुगतान (जमा) प्राप्त हुआ। धन्यवाद!")
+                }
+                if (note.isNotBlank()) appendLine("विवरण: $note")
+                appendLine(balTextHi)
+                if (updatedNetBalance > 0.0) appendLine("ऑनलाइन भुगतान UPI: ${StoreInfo.UPI_ID}")
+                append("संपर्क: ${StoreInfo.OWNER_EN} (${StoreInfo.PHONE})")
+            }
+        } else {
+            buildString {
+                appendLine("Namaste $partyName,")
+                if (isUdhar) {
+                    appendLine("Udhar of ${formatRupees(amount)} has been added to your account at ${StoreInfo.NAME_EN}.")
+                } else {
+                    appendLine("Payment of ${formatRupees(amount)} received at ${StoreInfo.NAME_EN}. Thank you!")
+                }
+                if (note.isNotBlank()) appendLine("Note: $note")
+                appendLine(balTextEn)
+                if (updatedNetBalance > 0.0) appendLine("Pay via UPI: ${StoreInfo.UPI_ID}")
+                append("Contact: ${StoreInfo.OWNER_EN} (${StoreInfo.PHONE})")
+            }
+        }
+    }
+
+    fun buildBillSmsMessage(bill: BillEntity, updatedNetBalance: Double? = null, isHindi: Boolean = false): String {
+        val modeLabel = when (bill.paymentMode) {
+            PaymentMode.UDHAR.name -> if (isHindi) "उधार (Khata)" else "Udhar (Added to Khata)"
+            PaymentMode.UPI_PAID.name -> if (isHindi) "ऑनलाइन UPI भुगतान" else "Paid Online (UPI)"
+            else -> if (isHindi) "नकद भुगतान" else "Paid in Cash"
+        }
+        return if (isHindi) {
+            buildString {
+                appendLine("नमस्ते ${bill.customerName} जी,")
+                appendLine("${StoreInfo.NAME_HI} बिल #${bill.billNumber}: ${formatRupees(bill.grandTotal)}")
+                appendLine("भुगतान प्रकार: $modeLabel")
+                if (updatedNetBalance != null && updatedNetBalance > 0.0) {
+                    appendLine("कुल बाकी उधार: ${formatRupees(updatedNetBalance)}")
+                }
+                append("संपर्क: ${StoreInfo.OWNER_EN} (${StoreInfo.PHONE})")
+            }
+        } else {
+            buildString {
+                appendLine("Namaste ${bill.customerName},")
+                appendLine("${StoreInfo.NAME_EN} Bill #${bill.billNumber}: ${formatRupees(bill.grandTotal)}")
+                appendLine("Payment: $modeLabel")
+                if (updatedNetBalance != null && updatedNetBalance > 0.0) {
+                    appendLine("Total Pending Udhar: ${formatRupees(updatedNetBalance)}")
+                    appendLine("Pay UPI: ${StoreInfo.UPI_ID}")
+                }
+                append("Contact: ${StoreInfo.OWNER_EN} (${StoreInfo.PHONE})")
+            }
+        }
+    }
+
     fun sendSms(context: Context, phone: String, message: String) {
-        val intent = Intent(Intent.ACTION_SENDTO).apply {
-            data = Uri.parse("smsto:${phone.filter { it.isDigit() }}")
+        val digits = phone.filter { it.isDigit() }.let { raw ->
+            if (raw.length > 10) raw.takeLast(10) else raw
+        }
+        val uri = if (digits.isNotBlank()) Uri.parse("smsto:$digits") else Uri.parse("smsto:")
+        val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
             putExtra("sms_body", message)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
             context.startActivity(intent)

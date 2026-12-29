@@ -2,6 +2,7 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import java.util.UUID
 
 enum class PartyType { CUSTOMER, SUPPLIER }
 enum class TransactionType { UDHAR, JAMA } // UDHAR = You Gave (Due), JAMA = You Got (Received)
@@ -11,6 +12,8 @@ enum class StickyColor { AMBER, MINT, SKY, ROSE }
 enum class StickyStatus { PENDING, PACKED, SENT }
 enum class LoginRole { OWNER, CUSTOMER }
 
+fun newCloudId(prefix: String): String = "${prefix}-${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
 @Entity(tableName = "parties")
 data class PartyEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -19,7 +22,9 @@ data class PartyEntity(
     val address: String,
     val partyType: String = PartyType.CUSTOMER.name,
     val createdAt: Long = System.currentTimeMillis(),
-    val lastAppLoginAt: Long = 0L
+    val lastAppLoginAt: Long = 0L,
+    val cloudId: String = newCloudId("p"),
+    val customerUid: String = ""
 )
 
 @Entity(tableName = "transactions")
@@ -31,7 +36,8 @@ data class LedgerTransactionEntity(
     val note: String = "",
     val billNumber: String = "",
     val attachmentNote: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val cloudId: String = newCloudId("tx")
 )
 
 @Entity(tableName = "products")
@@ -45,7 +51,8 @@ data class ProductEntity(
     val stockQty: Double,
     val lowStockThreshold: Double = 5.0,
     val barcode: String = "",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val cloudId: String = newCloudId("pr")
 )
 
 data class BillLineItem(
@@ -72,7 +79,8 @@ data class BillEntity(
     val gstAmount: Double,
     val grandTotal: Double,
     val paymentMode: String, // CASH_PAID, UPI_PAID, UDHAR
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val cloudId: String = newCloudId("b")
 )
 
 @Entity(tableName = "sticky_notes")
@@ -88,7 +96,8 @@ data class StickyNoteEntity(
     val status: String = StickyStatus.PENDING.name,
     val pinned: Boolean = false,
     val updatedBy: String = "Owner (Arjun Singh)",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val cloudId: String = newCloudId("n")
 )
 
 @Entity(tableName = "device_sessions")
@@ -98,5 +107,6 @@ data class DeviceSessionEntity(
     val role: String,
     val loggedInAt: Long = System.currentTimeMillis(),
     val lastSyncAt: Long = System.currentTimeMillis(),
-    val isCurrentDevice: Boolean = false
+    val isCurrentDevice: Boolean = false,
+    val email: String = ""
 )

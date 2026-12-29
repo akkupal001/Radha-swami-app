@@ -1,13 +1,18 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -15,24 +20,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.*
 import com.example.ui.components.BarcodeScannerDialog
+import com.example.ui.components.UpiQrCodeView
 import com.example.ui.components.VoiceInputDialog
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalLedgerColors
-import com.example.util.AppCopy
-import com.example.util.BarcodeCatalogLookup
-import com.example.util.BarcodeLookupResult
-import com.example.util.VoiceAssistantParser
-import com.example.util.formatQty
-import com.example.util.formatRupees
+import com.example.util.*
 import com.example.viewmodel.KiranaUiState
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 
 @Composable
 fun BillingScreen(
@@ -65,6 +71,7 @@ fun BillingScreen(
     val isHindi = uiState.settings.isHindi
     val copy = AppCopy(isHindi)
     val ledgerColors = LocalLedgerColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var billType by remember { mutableStateOf(BillType.KACHA) }
@@ -74,8 +81,10 @@ fun BillingScreen(
     var walkInPhone by remember { mutableStateOf("") }
     var discountStr by remember { mutableStateOf("") }
     var itemSearch by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("ALL") }
 
     var showCustomerPicker by remember { mutableStateOf(false) }
+    var showCheckoutDialog by remember { mutableStateOf(false) }
     var showCustomItemDialog by remember { mutableStateOf(false) }
     var customInitialName by remember { mutableStateOf("") }
     var customInitialUnit by remember { mutableStateOf("pcs") }
@@ -93,14 +102,26 @@ fun BillingScreen(
         }
     }
 
-    val matchingProducts by remember(uiState.products, itemSearch) {
+    val categories = remember(uiState.products) {
+        listOf("ALL") + uiState.products.map { it.category }.distinct().sorted()
+    }
+
+    val matchingProducts by remember(uiState.products, itemSearch, selectedCategory) {
         derivedStateOf {
             val q = itemSearch.trim().lowercase()
-            if (q.isBlank()) uiState.products
-            else uiState.products.filter {
-                it.name.lowercase().contains(q) || it.barcode.contains(q)
-            }
+            uiState.products.filter { prod ->
+                val catOk = selectedCategory == "ALL" || prod.category == selectedCategory
+                val searchOk = q.isBlank() ||
+                    prod.name.lowercase().contains(q) ||
+                    prod.category.lowercase().contains(q) ||
+                    prod.barcode.contains(q)
+                catOk && searchOk
+            }.sortedBy { it.name.lowercase() }
         }
+    }
+
+    val qtyByProductId = remember(uiState.cart) {
+        uiState.cart.filter { it.productId != null }.associate { it.productId!! to it.quantity }
     }
 
     val subtotal = uiState.cart.sumOf { it.lineTotal }
@@ -109,185 +130,331 @@ fun BillingScreen(
     val gst = if (billType == BillType.PAKKA) taxable * 0.05 else 0.0
     val grandTotal = taxable + gst
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp)
-    ) {
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = billType == BillType.KACHA,
-                    onClick = { billType = BillType.KACHA },
-                    label = { Text(copy.kachaBill) },
-                    leadingIcon = if (billType == BillType.KACHA) {
-                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    } else null,
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = billType == BillType.PAKKA,
-                    onClick = { billType = BillType.PAKKA },
-                    label = { Text(copy.pakkaBill) },
-                    leadingIcon = if (billType == BillType.PAKKA) {
-                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    } else null,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = selectedCustomer?.let { "Khata Customer: ${it.name}" } ?: "Walk-in / Cash Customer",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        TextButton(
-                            onClick = { showCustomerPicker = true },
-                            modifier = Modifier.testTag("pick_bill_customer_button")
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = if (uiState.cart.isNotEmpty()) 112.dp else 28.dp)
+        ) {
+            // Simple Top Controls: Bill Type + Customer Pill
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.PersonSearch, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (selectedCustomer == null) "Link Khata" else "Change")
+                            FilterChip(
+                                selected = billType == BillType.KACHA,
+                                onClick = { billType = BillType.KACHA },
+                                label = { Text(if (isHindi) "कच्चा बिल" else "Kacha Bill") },
+                                leadingIcon = if (billType == BillType.KACHA) {
+                                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = billType == BillType.PAKKA,
+                                onClick = { billType = BillType.PAKKA },
+                                label = { Text(if (isHindi) "पक्का (5% GST)" else "Pakka (GST)") },
+                                leadingIcon = if (billType == BillType.PAKKA) {
+                                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    }
-                    if (selectedCustomer == null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = walkInName,
-                                onValueChange = { walkInName = it },
-                                label = { Text("Customer Name (Opt.)") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = walkInPhone,
-                                onValueChange = { walkInPhone = it },
-                                label = { Text("Phone (Opt.)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showCustomerPicker = true }
+                                .testTag("pick_bill_customer_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = selectedCustomer?.name ?: if (isHindi) "ग्राहक चुनें (वॉक-इन / खाता)" else "Walk-in Customer",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = selectedCustomer?.phone?.ifBlank { "Khata Customer" }
+                                            ?: if (isHindi) "खाता जोड़ने के लिए टैप करें" else "Tap to select Khata customer",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(Icons.Default.ChevronRight, contentDescription = "Select Customer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Voice Billing & Barcode Scanner Actions
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(
-                    onClick = { showVoiceBilling = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("voice_billing_button")
-                ) {
-                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isHindi) "बोलकर बिल" else "Speak Items", maxLines = 1)
-                }
-                Button(
-                    onClick = { showBarcodeScanner = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("scan_barcode_bill_button")
-                ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isHindi) "बारकोड स्कैन" else "Scan Barcode", maxLines = 1)
+            // Quick Scan / Speak / Custom Row
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { showBarcodeScanner = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scan_barcode_bill_button")
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isHindi) "स्कैन करें" else "Scan", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = { showVoiceBilling = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("voice_billing_button")
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isHindi) "बोलकर जोड़ें" else "Speak", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            customInitialName = ""
+                            customInitialUnit = "pcs"
+                            customInitialQty = "1"
+                            showCustomItemDialog = true
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("add_custom_bill_item")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("Custom", maxLines = 1)
+                    }
                 }
             }
-        }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Current Cart Preview (Collapsible-feel clean card)
+            if (uiState.cart.isNotEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isHindi) "बिल में सामान (${uiState.cart.size})" else "Cart (${uiState.cart.size} items)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                TextButton(onClick = onClearCart) {
+                                    Text(if (isHindi) "खाली करें" else "Clear", color = ledgerColors.udhar)
+                                }
+                            }
+                            uiState.cart.forEachIndexed { index, line ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                line.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${formatRupees(line.unitPrice)} / ${line.unit}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(onClick = { onUpdateCartQty(index, line.quantity - 1.0) }) {
+                                            Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Decrease quantity", modifier = Modifier.size(22.dp))
+                                        }
+                                        Text(
+                                            text = formatQty(line.quantity),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        IconButton(onClick = { onUpdateCartQty(index, line.quantity + 1.0) }) {
+                                            Icon(Icons.Default.AddCircleOutline, contentDescription = "Increase quantity", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                                        }
+                                        Text(
+                                            text = formatRupees(line.lineTotal),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.widthIn(min = 58.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Easy Search + Category Chips for ALL Kirana Items
+            item {
                 OutlinedTextField(
                     value = itemSearch,
                     onValueChange = { itemSearch = it },
-                    placeholder = { Text("Tap item or search barcode...") },
+                    placeholder = { Text(if (isHindi) "कोई भी किराना सामान खोजें..." else "Search all ${uiState.products.size} kirana items...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                FilledTonalButton(
-                    onClick = {
-                        customInitialName = ""
-                        customInitialUnit = "pcs"
-                        customInitialQty = "1"
-                        showCustomItemDialog = true
+                    trailingIcon = {
+                        if (itemSearch.isNotBlank()) {
+                            IconButton(onClick = { itemSearch = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                            }
+                        }
                     },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("billing_item_search_input")
+                )
+            }
+
+            item {
+                Row(
                     modifier = Modifier
-                        .height(52.dp)
-                        .testTag("add_custom_bill_item")
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Custom")
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(if (cat == "ALL") "All (${uiState.products.size})" else cat) }
+                        )
+                    }
                 }
             }
-        }
 
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                matchingProducts.take(12).forEach { prod ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(14.dp),
+            // Vertical Clean Full List of Available Items (Zero Difficulty Finding Any Item)
+            items(matchingProducts, key = { it.id }) { prod ->
+                val inCartQty = qtyByProductId[prod.id] ?: 0.0
+                val isLow = prod.stockQty <= prod.lowStockThreshold
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (inCartQty > 0.0) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        width = if (inCartQty > 0.0) 1.5.dp else 1.dp,
+                        color = if (inCartQty > 0.0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onAddProductToCart(prod, 1.0) }
+                        .testTag("quick_add_prod_${prod.id}")
+                ) {
+                    Row(
                         modifier = Modifier
-                            .width(156.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onAddProductToCart(prod, 1.0) }
-                            .testTag("quick_add_prod_${prod.id}")
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = prod.name,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = formatRupees(prod.sellingPrice),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "${formatRupees(prod.sellingPrice)} / ${prod.unit}",
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontFamily = JetBrainsMono,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "${formatQty(prod.stockQty)} ${prod.unit}",
+                                    text = "• ${formatQty(prod.stockQty)} left",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (prod.stockQty <= prod.lowStockThreshold) ledgerColors.udhar else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isLow) ledgerColors.udhar else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                        }
+                        if (inCartQty > 0.0) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = "+ ${formatQty(inCartQty)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontFamily = JetBrainsMono,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { onAddProductToCart(prod, 1.0) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add")
                             }
                         }
                     }
@@ -295,180 +462,333 @@ fun BillingScreen(
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        // Premium Sticky Bottom Checkout Bar
+        AnimatedVisibility(
+            visible = uiState.cart.isNotEmpty(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 10.dp,
+                tonalElevation = 4.dp,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             ) {
-                Text("Bill Items (${uiState.cart.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                if (uiState.cart.isNotEmpty()) {
-                    TextButton(onClick = onClearCart) {
-                        Text("Clear Cart", color = ledgerColors.udhar)
-                    }
-                }
-            }
-        }
-
-        if (uiState.cart.isEmpty()) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(6.dp))
+                    Column {
                         Text(
-                            text = "Tap items above, Speak Items, or Scan Barcode to start billing",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "${uiState.cart.size} items • ${if (billType == BillType.PAKKA) "GST incl." else "Kacha"}",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-            }
-        } else {
-            itemsIndexed(uiState.cart) { index, line ->
-                val stockWarn = line.maxStock != null && (line.maxStock <= 0.0 || line.quantity > line.maxStock)
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(line.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "${formatRupees(line.unitPrice)} / ${line.unit}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (stockWarn) {
-                                Text(
-                                    text = "Low/Out of stock (${formatQty(line.maxStock ?: 0.0)} left)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ledgerColors.udhar
-                                )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onUpdateCartQty(index, line.quantity - 1.0) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Decrease")
-                            }
-                            Text(
-                                text = formatQty(line.quantity),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontFamily = JetBrainsMono,
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
-                            IconButton(onClick = { onUpdateCartQty(index, line.quantity + 1.0) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.AddCircleOutline, contentDescription = "Increase")
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = formatRupees(line.lineTotal),
-                            style = MaterialTheme.typography.titleSmall,
+                            text = formatRupees(grandTotal),
+                            style = MaterialTheme.typography.headlineSmall,
                             fontFamily = JetBrainsMono,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    Button(
+                        onClick = { showCheckoutDialog = true },
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 52.dp)
+                            .testTag("generate_bill_button")
+                    ) {
+                        Text(
+                            text = if (isHindi) "बिल बनाएं और भुगतान चुनें" else "Pay & Generate Bill",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
+        }
+    }
 
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = discountStr,
-                            onValueChange = { discountStr = it },
-                            label = { Text("Optional Discount (₹)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Subtotal", style = MaterialTheme.typography.bodyMedium)
-                            Text(formatRupees(subtotal), fontFamily = JetBrainsMono)
-                        }
-                        if (discount > 0) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Discount", color = ledgerColors.jama)
-                                Text("-${formatRupees(discount)}", fontFamily = JetBrainsMono, color = ledgerColors.jama)
-                            }
-                        }
-                        if (billType == BillType.PAKKA) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("GST (5%)", style = MaterialTheme.typography.bodyMedium)
-                                Text("+${formatRupees(gst)}", fontFamily = JetBrainsMono)
-                            }
-                        }
-                        HorizontalDivider()
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Grand Total", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    // Premium Payment Selection Dialog with Live Scannable UPI QR Code
+    if (showCheckoutDialog) {
+        val upiAmountStr = "%.2f".format(grandTotal)
+        val upiLink = "upi://pay?pa=${StoreInfo.UPI_ID}&pn=${URLEncoder.encode(StoreInfo.NAME_EN, "UTF-8")}&am=$upiAmountStr&cu=INR&tn=${URLEncoder.encode("Kirana Store Bill", "UTF-8")}"
+        val recipientPhone = selectedCustomer?.phone?.ifBlank { "" } ?: walkInPhone
+        var sendSmsOnBill by remember(recipientPhone) { mutableStateOf(recipientPhone.isNotBlank()) }
+
+        Dialog(
+            onDismissRequest = { showCheckoutDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .fillMaxHeight(0.88f)
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
                             Text(
-                                text = formatRupees(grandTotal),
+                                text = if (isHindi) "भुगतान कैसे लेंगे?" else "How is customer paying?",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontFamily = JetBrainsMono,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                fontWeight = FontWeight.Bold
                             )
-                        }
-                        Text("Payment Settlement", style = MaterialTheme.typography.labelLarge)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = paymentMode == PaymentMode.CASH_PAID,
-                                onClick = { paymentMode = PaymentMode.CASH_PAID },
-                                label = { Text("Cash Paid") }
-                            )
-                            FilterChip(
-                                selected = paymentMode == PaymentMode.UPI_PAID,
-                                onClick = { paymentMode = PaymentMode.UPI_PAID },
-                                label = { Text("UPI Paid") }
-                            )
-                            FilterChip(
-                                selected = paymentMode == PaymentMode.UDHAR,
-                                onClick = {
-                                    paymentMode = PaymentMode.UDHAR
-                                    if (selectedCustomer == null) showCustomerPicker = true
-                                },
-                                label = { Text(copy.addToUdhar) }
-                            )
-                        }
-                        if (paymentMode == PaymentMode.UDHAR && selectedCustomer == null) {
                             Text(
-                                text = "Select a Khata customer above to add this bill to their Udhar.",
+                                text = selectedCustomer?.name ?: walkInName.ifBlank { "Walk-in Customer" },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ledgerColors.udhar
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        IconButton(onClick = { showCheckoutDialog = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close Checkout")
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Amount & Optional Discount Card
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Total Bill Amount", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        formatRupees(grandTotal),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (billType == BillType.PAKKA) {
+                                    Text("Includes 5% GST (${formatRupees(gst)})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                OutlinedTextField(
+                                    value = discountStr,
+                                    onValueChange = { discountStr = it },
+                                    label = { Text("Discount ₹ (Optional)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        if (selectedCustomer == null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = walkInName,
+                                    onValueChange = { walkInName = it },
+                                    label = { Text("Name (Opt.)") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = walkInPhone,
+                                    onValueChange = { walkInPhone = it },
+                                    label = { Text("Phone (Opt.)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // 3 Unmistakable Payment Choices
+                        PaymentOptionCard(
+                            selected = paymentMode == PaymentMode.CASH_PAID,
+                            icon = Icons.Default.Payments,
+                            title = if (isHindi) "नकद भुगतान (Cash)" else "Cash Payment",
+                            subtitle = if (isHindi) "ग्राहक ने नकद रुपये दिए" else "Paid in cash at counter",
+                            onClick = { paymentMode = PaymentMode.CASH_PAID },
+                            testTag = "checkout_payment_cash"
+                        )
+                        PaymentOptionCard(
+                            selected = paymentMode == PaymentMode.UPI_PAID,
+                            icon = Icons.Default.QrCode2,
+                            title = if (isHindi) "ऑनलाइन / UPI QR भुगतान" else "Online Payment (UPI QR)",
+                            subtitle = if (isHindi) "PhonePe, GPay, Paytm से QR स्कैन करें" else "Show QR for instant scan & pay",
+                            onClick = { paymentMode = PaymentMode.UPI_PAID },
+                            testTag = "checkout_payment_online"
+                        )
+                        PaymentOptionCard(
+                            selected = paymentMode == PaymentMode.UDHAR,
+                            icon = Icons.Default.MenuBook,
+                            title = if (isHindi) "उधार / खाता में जोड़ें" else "Add to Udhar (Khata)",
+                            subtitle = selectedCustomer?.let { "Add to ${it.name}'s account" }
+                                ?: "Tap to choose Khata customer",
+                            onClick = {
+                                paymentMode = PaymentMode.UDHAR
+                                if (selectedCustomer == null) showCustomerPicker = true
+                            },
+                            testTag = "checkout_payment_udhar"
+                        )
+
+                        // Live UPI QR Code — Shown Immediately when Online/UPI is selected!
+                        AnimatedVisibility(visible = paymentMode == PaymentMode.UPI_PAID) {
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Scan & Pay ${formatRupees(grandTotal)}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0A5C4E)
+                                    )
+                                    UpiQrCodeView(
+                                        upiLink = upiLink,
+                                        modifier = Modifier
+                                            .size(188.dp)
+                                            .testTag("checkout_upi_qr_view")
+                                    )
+                                    Text(
+                                        text = "${StoreInfo.NAME_EN} • ${StoreInfo.UPI_ID}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMono,
+                                        color = Color(0xFF111C19)
+                                    )
+                                    Text(
+                                        text = "Supports GPay • PhonePe • Paytm • BHIM",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF56635E)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom SMS Toggle + Confirm Button
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (recipientPhone.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Sms, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = if (isHindi) "बिल पर SMS भेजें ($recipientPhone)" else "Send SMS Alert ($recipientPhone)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Switch(
+                                        checked = sendSmsOnBill,
+                                        onCheckedChange = { sendSmsOnBill = it },
+                                        modifier = Modifier.testTag("checkout_send_sms_switch")
+                                    )
+                                }
+                            }
                         }
                         Button(
                             onClick = {
+                                val resolvedName = selectedCustomer?.name ?: walkInName.ifBlank { "Walk-in Customer" }
+                                val prevBal = selectedCustomer?.let { c ->
+                                    uiState.parties.firstOrNull { it.party.id == c.id }?.netBalance
+                                }
+                                val updatedBal = if (paymentMode == PaymentMode.UDHAR && prevBal != null) prevBal + grandTotal else prevBal
+                                val nextBillNum = "RSK-${1006 + uiState.bills.size}"
+                                val totalForSms = grandTotal
+                                val modeForSms = paymentMode
+                                val phoneForSms = recipientPhone
+                                showCheckoutDialog = false
                                 onGenerateBill(billType, selectedCustomer, walkInName, walkInPhone, discount, paymentMode)
+                                discountStr = ""
+                                if (sendSmsOnBill && phoneForSms.isNotBlank()) {
+                                    val draftBill = BillEntity(
+                                        billNumber = nextBillNum,
+                                        billType = billType.name,
+                                        customerName = resolvedName,
+                                        customerPhone = phoneForSms,
+                                        itemsJson = "[]",
+                                        subtotal = subtotal,
+                                        discountAmount = discount,
+                                        gstAmount = gst,
+                                        grandTotal = totalForSms,
+                                        paymentMode = modeForSms.name
+                                    )
+                                    PdfReportHelper.sendSms(
+                                        context = context,
+                                        phone = phoneForSms,
+                                        message = PdfReportHelper.buildBillSmsMessage(draftBill, updatedBal, isHindi)
+                                    )
+                                }
                             },
-                            enabled = uiState.cart.isNotEmpty() && (paymentMode != PaymentMode.UDHAR || selectedCustomer != null),
-                            shape = RoundedCornerShape(14.dp),
+                            enabled = paymentMode != PaymentMode.UDHAR || selectedCustomer != null,
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("generate_bill_button")
+                                .heightIn(min = 54.dp)
+                                .testTag("confirm_generate_bill_button")
                         ) {
-                            Icon(Icons.Default.Receipt, contentDescription = null)
+                            Icon(Icons.Default.CheckCircle, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("${copy.generateBill} • ${formatRupees(grandTotal)}", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = when (paymentMode) {
+                                    PaymentMode.CASH_PAID -> "Cash Received • Generate Bill"
+                                    PaymentMode.UPI_PAID -> "Online Paid • Generate Bill"
+                                    PaymentMode.UDHAR -> "Add to Udhar • Generate Bill"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -484,7 +804,7 @@ fun BillingScreen(
                 LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
                     item {
                         ListItem(
-                            headlineContent = { Text("Walk-in Customer (No Khata)") },
+                            headlineContent = { Text("Walk-in Customer (Cash / Online)") },
                             modifier = Modifier.clickable {
                                 selectedCustomer = null
                                 if (paymentMode == PaymentMode.UDHAR) paymentMode = PaymentMode.CASH_PAID
@@ -596,8 +916,8 @@ fun BillingScreen(
                 if (match != null) {
                     onAddProductToCart(match, 1.0)
                     val warn = when {
-                        match.stockQty <= 0.0 -> " • ⚠️ OUT OF STOCK!"
-                        match.stockQty <= match.lowStockThreshold -> " • ⚠️ Low stock (${formatQty(match.stockQty)} left)"
+                        match.stockQty <= 0.0 -> " • OUT OF STOCK!"
+                        match.stockQty <= match.lowStockThreshold -> " • Low stock (${formatQty(match.stockQty)} left)"
                         else -> ""
                     }
                     onShowSnackbar("Added 1 ${match.unit} ${match.name} (${formatRupees(match.sellingPrice)})$warn")
@@ -735,5 +1055,56 @@ fun BillingScreen(
                 TextButton(onClick = { barcodeLookupForBill = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun PaymentOptionCard(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            RadioButton(selected = selected, onClick = onClick)
+        }
     }
 }

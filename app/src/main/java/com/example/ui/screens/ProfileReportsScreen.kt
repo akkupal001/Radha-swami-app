@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,7 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.BillEntity
+import com.example.data.remote.CloudSyncStatus
 import com.example.data.repository.KiranaRepository
+import com.example.ui.components.ThemeSwatchRow
+import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalLedgerColors
 import com.example.util.*
@@ -46,8 +51,13 @@ import java.io.InputStreamReader
 @Composable
 fun ProfileReportsScreen(
     uiState: KiranaUiState,
+    googleEmail: String? = null,
+    onGoogleSignIn: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
+    onUpdateStaffEmails: (List<String>) -> Unit = {},
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleLanguage: (Boolean) -> Unit,
+    onSelectTheme: (AppThemeStyle) -> Unit = {},
     onManualSync: () -> Unit,
     onAddDeviceSlot: (String, String) -> Unit,
     onRemoveDeviceSlot: (String) -> Unit,
@@ -74,7 +84,11 @@ fun ProfileReportsScreen(
     var emailWebhookUrl by remember(uiState.settings.emailWebhookUrl) { mutableStateOf(uiState.settings.emailWebhookUrl) }
     var whatsappWebhookUrl by remember(uiState.settings.whatsappWebhookUrl) { mutableStateOf(uiState.settings.whatsappWebhookUrl) }
     var showWebhookSection by remember { mutableStateOf(false) }
+    var showStaffSection by remember { mutableStateOf(false) }
+    var showBackupConfigSection by remember { mutableStateOf(false) }
+    var showLocalJsonSection by remember { mutableStateOf(false) }
     var isSendingBackup by remember { mutableStateOf(false) }
+    var newStaffEmail by remember { mutableStateOf("") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -167,10 +181,161 @@ fun ProfileReportsScreen(
             }
         }
 
+        // Shared Multi-Device Live Cloud Database Card
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (uiState.cloudStatus == CloudSyncStatus.SYNCED) Icons.Default.CloudDone else Icons.Default.CloudSync,
+                            contentDescription = null,
+                            tint = when (uiState.cloudStatus) {
+                                CloudSyncStatus.SYNCED -> ledgerColors.jama
+                                CloudSyncStatus.ACCESS_REQUIRED -> ledgerColors.lowStock
+                                CloudSyncStatus.ERROR -> ledgerColors.udhar
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Shared Cloud Database (Live Sync)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = when {
+                                    googleEmail == null -> "Sign in with Google to sync all 4 devices & customers live"
+                                    uiState.cloudStatus == CloudSyncStatus.SYNCED -> "Connected: $googleEmail • ${uiState.cloudMemberCount} device account(s)"
+                                    else -> uiState.cloudMessage.ifBlank { "Connected: $googleEmail" }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (googleEmail == null) {
+                        Button(
+                            onClick = onGoogleSignIn,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_google_signin_button")
+                        ) {
+                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign in with Google for Live Cloud Sync")
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onManualSync,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("profile_cloud_sync_now_button")
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync Now", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onGoogleSignOut,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("profile_google_signout_button")
+                            ) {
+                                Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Disconnect", maxLines = 1)
+                            }
+                        }
+
+                        if (uiState.isCloudOwner) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                            TextButton(
+                                onClick = { showStaffSection = !showStaffSection },
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = "Authorized Staff Gmail Accounts (${uiState.cloudStaffEmails.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    if (showStaffSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = "Toggle Staff Accounts"
+                                )
+                            }
+                            AnimatedVisibility(visible = showStaffSection) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Add staff/family Gmail IDs so every device shares and edits the exact same live store database.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    uiState.cloudStaffEmails.forEach { email ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp), tint = ledgerColors.jama)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(email, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                                IconButton(onClick = {
+                                                    onUpdateStaffEmails(uiState.cloudStaffEmails.filterNot { it == email })
+                                                }) {
+                                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Remove Staff Email", tint = ledgerColors.udhar)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = newStaffEmail,
+                                            onValueChange = { newStaffEmail = it },
+                                            label = { Text("Staff Gmail ID") },
+                                            placeholder = { Text("staff@gmail.com") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                            modifier = Modifier.weight(1f).testTag("staff_gmail_input")
+                                        )
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val clean = newStaffEmail.trim().lowercase()
+                                                if (clean.contains("@")) {
+                                                    onUpdateStaffEmails((uiState.cloudStaffEmails + clean).distinct().take(5))
+                                                    newStaffEmail = ""
+                                                } else {
+                                                    onShowSnackbar("Enter a valid Gmail address")
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("add_staff_gmail_button")
+                                        ) {
+                                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Add")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Theme, Language & Sticky Notes
         item {
-            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (isHindi) "ऐप सेटिंग्स और थीम" else "Appearance & Preferences",
                         style = MaterialTheme.typography.titleMedium,
@@ -192,7 +357,18 @@ fun ProfileReportsScreen(
                         }
                         Switch(checked = uiState.settings.isHindi, onCheckedChange = onToggleLanguage, modifier = Modifier.testTag("profile_lang_switch"))
                     }
-                    OutlinedButton(onClick = onOpenStickyNotes, modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Text(
+                        text = if (isHindi) "ऐप का रंग बदलें (6 थीम)" else "App Color Theme (6 Styles)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    ThemeSwatchRow(
+                        selectedTheme = AppThemeStyle.fromName(uiState.settings.themeStyle),
+                        isHindi = isHindi,
+                        onSelectTheme = onSelectTheme
+                    )
+                    OutlinedButton(onClick = onOpenStickyNotes, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Icon(Icons.Default.StickyNote2, contentDescription = null, tint = ledgerColors.saffron)
                         Spacer(Modifier.width(8.dp))
                         Text("Open Owner Order Sticky Notes (${uiState.pendingStickyCount})")
@@ -203,8 +379,12 @@ fun ProfileReportsScreen(
 
         // Automatic Daily 11:00 PM Email & WhatsApp Backup Card
         item {
-            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.ScheduleSend, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
@@ -216,10 +396,6 @@ fun ProfileReportsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Auto 11:00 PM Email & WhatsApp Backup", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         Switch(
                             checked = auto11PmEnabled,
                             onCheckedChange = { checked ->
@@ -235,85 +411,106 @@ fun ProfileReportsScreen(
                         )
                     }
 
-                    OutlinedTextField(
-                        value = backupEmail,
-                        onValueChange = { backupEmail = it },
-                        label = { Text("Store Backup Email") },
-                        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("backup_email_input")
-                    )
-
-                    OutlinedTextField(
-                        value = backupWhatsapp,
-                        onValueChange = { backupWhatsapp = it },
-                        label = { Text("Backup WhatsApp Number") },
-                        leadingIcon = { Icon(Icons.Default.Chat, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("backup_whatsapp_input")
-                    )
-
-                    if (uiState.settings.lastAutoBackupNote.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = uiState.settings.lastAutoBackupNote,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-
                     TextButton(
-                        onClick = { showWebhookSection = !showWebhookSection },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                        onClick = { showBackupConfigSection = !showBackupConfigSection },
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
-                        Icon(
-                            if (showWebhookSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (showWebhookSection) "Hide Background Auto-Send Webhooks" else "Configure Zero-Click Background Webhooks (Optional)",
-                            style = MaterialTheme.typography.labelMedium
+                            text = "Edit Backup Email, WhatsApp & Webhooks",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            if (showBackupConfigSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = "Toggle Backup Settings"
                         )
                     }
 
-                    if (showWebhookSection) {
-                        OutlinedTextField(
-                            value = emailWebhookUrl,
-                            onValueChange = { emailWebhookUrl = it },
-                            label = { Text("Email Webhook URL (EmailJS / Resend / Script)") },
-                            placeholder = { Text("https://...") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("email_webhook_input")
-                        )
-                        OutlinedTextField(
-                            value = whatsappWebhookUrl,
-                            onValueChange = { whatsappWebhookUrl = it },
-                            label = { Text("WhatsApp Webhook / CallMeBot URL") },
-                            placeholder = { Text("https://api.callmebot.com/whatsapp.php?phone=919927652086&apikey=...&text={text}") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("whatsapp_webhook_input")
-                        )
-                    }
+                    AnimatedVisibility(visible = showBackupConfigSection) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = backupEmail,
+                                onValueChange = { backupEmail = it },
+                                label = { Text("Store Backup Email") },
+                                leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("backup_email_input")
+                            )
 
-                    OutlinedButton(
-                        onClick = {
-                            DailyBackupHelper.scheduleDaily11PmAlarm(context, auto11PmEnabled)
-                            onUpdateBackupSettings(backupEmail, backupWhatsapp, auto11PmEnabled, emailWebhookUrl, whatsappWebhookUrl)
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("save_email_settings_button")
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Save Daily Auto-Backup Settings")
+                            OutlinedTextField(
+                                value = backupWhatsapp,
+                                onValueChange = { backupWhatsapp = it },
+                                label = { Text("Backup WhatsApp Number") },
+                                leadingIcon = { Icon(Icons.Default.Chat, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("backup_whatsapp_input")
+                            )
+
+                            if (uiState.settings.lastAutoBackupNote.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = uiState.settings.lastAutoBackupNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            TextButton(
+                                onClick = { showWebhookSection = !showWebhookSection },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(
+                                    if (showWebhookSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (showWebhookSection) "Hide Background Webhooks" else "Background Webhooks (Optional)",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+
+                            if (showWebhookSection) {
+                                OutlinedTextField(
+                                    value = emailWebhookUrl,
+                                    onValueChange = { emailWebhookUrl = it },
+                                    label = { Text("Email Webhook URL (EmailJS / Resend / Script)") },
+                                    placeholder = { Text("https://...") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("email_webhook_input")
+                                )
+                                OutlinedTextField(
+                                    value = whatsappWebhookUrl,
+                                    onValueChange = { whatsappWebhookUrl = it },
+                                    label = { Text("WhatsApp Webhook / CallMeBot URL") },
+                                    placeholder = { Text("https://api.callmebot.com/whatsapp.php?phone=919927652086&apikey=...&text={text}") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("whatsapp_webhook_input")
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    DailyBackupHelper.scheduleDaily11PmAlarm(context, auto11PmEnabled)
+                                    onUpdateBackupSettings(backupEmail, backupWhatsapp, auto11PmEnabled, emailWebhookUrl, whatsappWebhookUrl)
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_email_settings_button")
+                            ) {
+                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save Daily Auto-Backup Settings")
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -482,28 +679,59 @@ fun ProfileReportsScreen(
             }
         }
 
-        // Local JSON Backup & Restore
+        // Local JSON Backup & Restore (Collapsible for simplicity)
         item {
-            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Local JSON Backup & Restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("Export full store data (customers, khata, stock, bills, sticky notes) or restore from any emailed .json backup file.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = { exportLauncher.launch("radha-swami-general-kirana-backup-${DailyBackupHelper.todayDateKey()}.json") },
-                            modifier = Modifier.weight(1f).testTag("export_json_button")
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Export JSON", maxLines = 1)
-                        }
-                        Button(
-                            onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                            modifier = Modifier.weight(1f).testTag("import_json_button")
-                        ) {
-                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Restore JSON", maxLines = 1)
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { showLocalJsonSection = !showLocalJsonSection },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Local JSON Backup & Restore",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            if (showLocalJsonSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = "Toggle Local JSON Backup"
+                        )
+                    }
+                    AnimatedVisibility(visible = showLocalJsonSection) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Export full store data (customers, khata, stock, bills, sticky notes) or restore from any emailed .json backup file.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = { exportLauncher.launch("radha-swami-general-kirana-backup-${DailyBackupHelper.todayDateKey()}.json") },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("export_json_button")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Export JSON", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("import_json_button")
+                                ) {
+                                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Restore JSON", maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -539,7 +767,7 @@ fun ProfileReportsScreen(
             title = { Text("Authorize Staff Device Slot") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Maximum 3 concurrent devices can stay logged in under Store ID 6397717298.", style = MaterialTheme.typography.bodySmall)
+                    Text("Maximum 4 concurrent devices (owner + 3 extra devices) can stay logged in under Store ID 6397717298.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(value = devName, onValueChange = { devName = it }, label = { Text("Member / Staff Name") }, singleLine = true)
                     OutlinedTextField(value = devRole, onValueChange = { devRole = it }, label = { Text("Device Label") }, singleLine = true)
                 }

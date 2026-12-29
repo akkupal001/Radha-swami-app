@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import com.example.MainActivity
 import com.example.data.local.*
+import com.example.data.remote.CloudStoreRepository
+import com.example.data.remote.CloudSyncEngine
 import com.example.data.repository.KiranaRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +63,9 @@ class DailyReportReceiver : BroadcastReceiver() {
                 DailyBackupHelper.scheduleDaily11PmAlarm(context, settings.auto11PmBackupEnabled)
                 if (!settings.auto11PmBackupEnabled) return@launch
 
-                val repo = KiranaRepository(db.kiranaDao(), prefs)
+                val cloud = CloudStoreRepository(context)
+                val syncEngine = CloudSyncEngine(db.kiranaDao(), prefs, cloud)
+                val repo = KiranaRepository(db.kiranaDao(), prefs, cloud, syncEngine)
                 val parties = db.kiranaDao().getAllPartiesOnce()
                 val transactions = db.kiranaDao().getAllTransactionsOnce()
                 val products = db.kiranaDao().getAllProductsOnce()

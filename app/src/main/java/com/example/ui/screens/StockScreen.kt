@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.KiranaMasterCatalog
 import com.example.data.local.ProductEntity
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.VoiceInputDialog
@@ -46,6 +48,7 @@ fun StockScreen(
     onSetOutOfStock: (ProductEntity) -> Unit,
     onDeleteProduct: (ProductEntity) -> Unit,
     onPinToOrderNote: (ProductEntity) -> Unit,
+    onLoadFullCatalog: () -> Unit = {},
     onShowSnackbar: (String) -> Unit
 ) {
     val isHindi = uiState.settings.isHindi
@@ -72,7 +75,7 @@ fun StockScreen(
     }
 
     val categories = remember(uiState.products) {
-        listOf("ALL", "LOW_STOCK") + uiState.products.map { it.category }.distinct()
+        listOf("ALL", "LOW_STOCK") + uiState.products.map { it.category }.distinct().sorted()
     }
 
     val filteredProducts by remember(uiState.products, searchQuery, selectedFilter) {
@@ -100,68 +103,120 @@ fun StockScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 92.dp)
+            contentPadding = PaddingValues(top = 14.dp, bottom = 96.dp)
         ) {
-            // Summary Strip
+            // Sleek Combined Summary Card + One-Tap Full Kirana Catalog Loader
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.weight(1f)
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(if (isHindi) "कुल माल मूल्य" else "Stock Value", style = MaterialTheme.typography.labelSmall)
-                            Text(
-                                text = formatRupees(uiState.stockValuation),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontFamily = JetBrainsMono,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isHindi) "कुल माल मूल्य" else "Total Stock Value",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = formatRupees(uiState.stockValuation),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Surface(
+                                color = if (uiState.lowStockCount > 0) ledgerColors.lowStockBg else ledgerColors.jamaBg,
+                                shape = RoundedCornerShape(14.dp),
+                                onClick = {
+                                    selectedFilter = if (selectedFilter == "LOW_STOCK") "ALL" else "LOW_STOCK"
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("stock_low_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (uiState.lowStockCount > 0) Icons.Default.WarningAmber else Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = if (uiState.lowStockCount > 0) ledgerColors.lowStock else ledgerColors.jama,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (uiState.lowStockCount > 0) {
+                                            if (isHindi) "${uiState.lowStockCount} कम स्टॉक" else "${uiState.lowStockCount} Low"
+                                        } else {
+                                            if (isHindi) "स्टॉक ठीक" else "Healthy"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (uiState.lowStockCount > 0) ledgerColors.lowStock else ledgerColors.jama
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Surface(
-                        color = if (uiState.lowStockCount > 0) ledgerColors.lowStockBg else ledgerColors.jamaBg,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(if (isHindi) "कम स्टॉक आइटम" else "Low Stock Items", style = MaterialTheme.typography.labelSmall)
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "${uiState.lowStockCount} / ${uiState.products.size}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontFamily = JetBrainsMono,
-                                fontWeight = FontWeight.Bold,
-                                color = if (uiState.lowStockCount > 0) ledgerColors.lowStock else ledgerColors.jama
+                                text = if (isHindi) {
+                                    "${uiState.products.size} सामान सूची में"
+                                } else {
+                                    "${uiState.products.size} items in store list"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
                             )
+                            TextButton(
+                                onClick = onLoadFullCatalog,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("load_full_catalog_button")
+                            ) {
+                                Icon(Icons.Default.PlaylistAddCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isHindi) "पूरी सूची जोड़ें" else "Load Full List",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Voice Stock Update & Scan Barcode Action Row
+            // Quick Action Row
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilledTonalButton(
-                        onClick = { showVoiceStockDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("voice_stock_update_button")
-                    ) {
-                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isHindi) "आवाज़ से स्टॉक" else "Voice Stock", maxLines = 1)
-                    }
                     Button(
                         onClick = { showBarcodeScanner = true },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -171,15 +226,27 @@ fun StockScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(if (isHindi) "बारकोड स्कैन" else "Scan Barcode", maxLines = 1)
                     }
+                    FilledTonalButton(
+                        onClick = { showVoiceStockDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("voice_stock_update_button")
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isHindi) "आवाज़ से जोड़ें" else "Voice Stock", maxLines = 1)
+                    }
                 }
             }
 
-            // Search Bar
+            // Clean Search Bar
             item {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text(if (isHindi) "सामान या बारकोड खोजें..." else "Search item or barcode...") },
+                    placeholder = { Text(if (isHindi) "सामान, श्रेणी या बारकोड खोजें..." else "Search any kirana item or barcode...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
@@ -190,6 +257,11 @@ fun StockScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("search_stock_input")
@@ -206,14 +278,15 @@ fun StockScreen(
                 ) {
                     categories.forEach { cat ->
                         val label = when (cat) {
-                            "ALL" -> if (isHindi) "सभी" else "All (${uiState.products.size})"
-                            "LOW_STOCK" -> if (isHindi) "कम स्टॉक ⚠️" else "Low Stock (${uiState.lowStockCount})"
+                            "ALL" -> if (isHindi) "सभी (${uiState.products.size})" else "All (${uiState.products.size})"
+                            "LOW_STOCK" -> if (isHindi) "कम स्टॉक (${uiState.lowStockCount})" else "Low (${uiState.lowStockCount})"
                             else -> cat
                         }
                         FilterChip(
                             selected = selectedFilter == cat,
                             onClick = { selectedFilter = cat },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(12.dp)
                         )
                     }
                 }
@@ -224,13 +297,22 @@ fun StockScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 40.dp),
+                            .padding(vertical = 44.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
-                            Spacer(Modifier.height(8.dp))
-                            Text("No items match this filter", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(
+                                Icons.Default.Inventory2,
+                                contentDescription = null,
+                                modifier = Modifier.size(52.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = if (isHindi) "कोई सामान नहीं मिला" else "No items match this filter",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -239,15 +321,19 @@ fun StockScreen(
                     val isLow = product.stockQty <= product.lowStockThreshold
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isLow) ledgerColors.lowStockBg.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surface
+                            containerColor = if (isLow) ledgerColors.lowStockBg.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surface
                         ),
-                        shape = RoundedCornerShape(18.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isLow) ledgerColors.lowStock.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("stock_item_card_${product.id}")
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -257,19 +343,21 @@ fun StockScreen(
                                     Text(
                                         text = product.name,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = buildString {
-                                            append("${product.category} • Unit: ${product.unit}")
+                                            append(product.category)
                                             if (product.barcode.isNotBlank()) append(" • #${product.barcode}")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                Spacer(Modifier.width(8.dp))
                                 Surface(
                                     color = if (isLow) ledgerColors.udhar else ledgerColors.jamaBg,
                                     shape = RoundedCornerShape(10.dp)
@@ -291,15 +379,24 @@ fun StockScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Buy: ${formatRupees(product.purchasePrice)} | Sell: ${formatRupees(product.sellingPrice)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = JetBrainsMono,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        text = "Buy ${formatRupees(product.purchasePrice)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMono,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "Sell ${formatRupees(product.sellingPrice)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 if (isLow) {
                                     Text(
-                                        text = "Alert < ${formatQty(product.lowStockThreshold)}",
+                                        text = "Min ${formatQty(product.lowStockThreshold)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = ledgerColors.lowStock
@@ -307,30 +404,40 @@ fun StockScreen(
                                 }
                             }
 
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                OutlinedButton(
+                                    onClick = { onAdjustStock(product.id, -1.0) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("−1", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMono)
+                                }
                                 FilledTonalButton(
                                     onClick = { onAdjustStock(product.id, 1.0) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("+1 ${product.unit}", style = MaterialTheme.typography.labelSmall)
+                                    Text("+1", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMono)
                                 }
                                 FilledTonalButton(
                                     onClick = { onAdjustStock(product.id, 5.0) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("+5 Add Stock", style = MaterialTheme.typography.labelSmall)
+                                    Text("+5", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMono)
                                 }
                                 Spacer(Modifier.weight(1f))
                                 IconButton(
                                     onClick = { onPinToOrderNote(product) },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.testTag("pin_stock_${product.id}")
                                 ) {
                                     Icon(
                                         Icons.Default.StickyNote2,
@@ -346,9 +453,14 @@ fun StockScreen(
                                         barcodeLookupPrefill = null
                                         showProductDialog = true
                                     },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.testTag("edit_stock_${product.id}")
                                 ) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Edit Product", modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Edit Product",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
@@ -365,7 +477,7 @@ fun StockScreen(
                 showProductDialog = true
             },
             icon = { Icon(Icons.Default.AddBox, contentDescription = null) },
-            text = { Text(if (isHindi) "+ नया सामान" else "+ Add Item") },
+            text = { Text(if (isHindi) "नया सामान" else "Add Item") },
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = Color.White,
             modifier = Modifier
@@ -422,7 +534,7 @@ fun StockScreen(
                         onSaveProduct(
                             0L,
                             cmd.name,
-                            "General",
+                            "Atta & Grains",
                             cmd.unit,
                             (cmd.sellingPrice * 0.9).coerceAtLeast(0.0),
                             cmd.sellingPrice,
@@ -486,7 +598,6 @@ fun StockScreen(
         )
     }
 
-    // Quick Stock Update Dialog when scanned barcode is found in inventory
     scannedFoundProduct?.let { prod ->
         var addQtyStr by remember { mutableStateOf("10") }
         AlertDialog(
@@ -562,8 +673,8 @@ private fun ProductEditorDialog(
     var lookupBadge by remember { mutableStateOf(seedLookup?.takeIf { it.foundMatch }?.sourceLabel) }
     var isFetchingInline by remember { mutableStateOf(false) }
 
-    val units = listOf("kg", "g", "litre", "pcs", "packet", "bag")
-    val cats = listOf("Atta & Grains", "Oil & Ghee", "Dal & Pulses", "Spices & Masala", "FMCG & Snacks", "Dairy & Drinks")
+    val units = listOf("kg", "g", "litre", "pcs", "packet", "bag", "box", "bottle", "jar")
+    val cats = remember { KiranaMasterCatalog.allItems.map { it.category }.distinct() }
 
     AlertDialog(
         onDismissRequest = onDismiss,

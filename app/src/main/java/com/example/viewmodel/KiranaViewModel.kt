@@ -3,8 +3,12 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.*
+import com.example.data.remote.CloudCustomerSnapshot
+import com.example.data.remote.CloudStoreDoc
+import com.example.data.remote.CloudSyncStatus
 import com.example.data.repository.KiranaRepository
 import com.example.data.repository.LoginResult
+import com.example.ui.theme.AppThemeStyle
 import com.example.util.CustomerShareAndNotifyHelper
 import com.example.util.DailyBackupHelper
 import com.example.util.VoiceAssistantParser
@@ -75,6 +79,8 @@ data class KiranaUiState(
     val deviceSessions: List<DeviceSessionEntity> = emptyList(),
     val totalUdhar: Double = 0.0,
     val totalJama: Double = 0.0,
+    val todayJama: Double = 0.0,
+    val todayUdhar: Double = 0.0,
     val todaySales: Double = 0.0,
     val monthSales: Double = 0.0,
     val stockValuation: Double = 0.0,
@@ -89,7 +95,13 @@ data class KiranaUiState(
     val loginError: String? = null,
     val limitReachedSessions: List<DeviceSessionEntity> = emptyList(),
     val pendingDailyEmailCatchUp: Boolean = false,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val cloudStatus: CloudSyncStatus = CloudSyncStatus.SIGNED_OUT,
+    val cloudMessage: String = "",
+    val cloudStaffEmails: List<String> = emptyList(),
+    val cloudOwnerEmail: String = "",
+    val isCloudOwner: Boolean = false,
+    val cloudMemberCount: Int = 0
 )
 
 class KiranaViewModel(
@@ -136,12 +148,23 @@ class KiranaViewModel(
         MiscSnapshot(limitSessions, billCust, catchUp, snack, addedCust)
     }
 
+    private val cloudMetaFlow = combine(
+        repository.cloudStatusFlow,
+        repository.cloudMessageFlow,
+        repository.cloudStoreDocFlow,
+        repository.isCloudOwnerFlow,
+        repository.cloudCustomerSnapshotFlow
+    ) { status, msg, storeDoc, isOwner, custSnap ->
+        CloudSnapshot(status, msg, storeDoc, isOwner, custSnap)
+    }
+
     val uiState: StateFlow<KiranaUiState> = combine(
         baseDataFlow,
         extraDataFlow,
         miscFlow,
-        _ownerOrderAlertBanner
-    ) { base, extra, misc, ownerAlert ->
+        combine(_ownerOrderAlertBanner, repository.liveAlertFlow) { local, remote -> remote ?: local },
+        cloudMetaFlow
+    ) { base, extra, misc, ownerAlert, cloud ->
         val txByParty = base.transactions.groupBy { it.partyId }
         val partiesWithBal = base.parties.map { p ->
             val txs = txByParty[p.id].orEmpty()
@@ -160,37 +183,59 @@ class KiranaViewModel(
 
         val isCustomerMode = base.settings.isLoggedIn && base.settings.loginRole == LoginRole.CUSTOMER.name
         val customerPortalState = if (isCustomerMode) {
-            val custBal = partiesWithBal.firstOrNull { it.party.id == base.settings.loggedInCustomerId }
-            if (custBal != null) {
-                val custPhone10 = CustomerShareAndNotifyHelper.normalizeIndianPhone(custBal.party.phone)
-                val custTxs = base.transactions.filter { it.partyId == custBal.party.id }
-                val custBills = base.bills.filter { b ->
-                    b.customerId == custBal.party.id ||
-                        (custPhone10.isNotBlank() &&
-                            CustomerShareAndNotifyHelper.normalizeIndianPhone(b.customerPhone) == custPhone10)
-                }
-                val custOrders = extra.notes.filter { n ->
-                    n.customerId == custBal.party.id ||
-                        (custPhone10.isNotBlank() &&
-                            CustomerShareAndNotifyHelper.normalizeIndianPhone(n.customerPhone) == custPhone10)
-                }
-                val safeCatalog = base.products.map { pr ->
-                    CustomerOrderProduct(
-                        id = pr.id,
-                        name = pr.name,
-                        category = pr.category,
-                        unit = pr.unit,
-                        inStock = pr.stockQty > 0.0
-                    )
-                }
+            val remoteCust = cloud.customerSnapshot
+            if (remoteCust != null && remoteCust.party != null) {
+                val udhar = remoteCust.transactions.filter { it.type == TransactionType.UDHAR.name }.sumOf { it.amount }
+                val jama = remoteCust.transactions.filter { it.type == TransactionType.JAMA.name }.sumOf { it.amount }
+                val latest = remoteCust.transactions.maxByOrNull { it.timestamp }
+                val custBal = PartyWithBalance(
+                    party = remoteCust.party,
+                    totalUdhar = udhar,
+                    totalJama = jama,
+                    netBalance = udhar - jama,
+                    lastTxTimestamp = latest?.timestamp ?: remoteCust.party.createdAt,
+                    lastNote = latest?.note?.ifBlank { "Live Cloud Account" } ?: "Live Cloud Account"
+                )
                 CustomerPortalState(
                     customer = custBal,
-                    transactions = custTxs,
-                    bills = custBills,
-                    orders = custOrders,
-                    orderCatalog = safeCatalog
+                    transactions = remoteCust.transactions,
+                    bills = remoteCust.bills,
+                    orders = remoteCust.orders,
+                    orderCatalog = remoteCust.catalog
                 )
-            } else null
+            } else {
+                val custBal = partiesWithBal.firstOrNull { it.party.id == base.settings.loggedInCustomerId }
+                if (custBal != null) {
+                    val custPhone10 = CustomerShareAndNotifyHelper.normalizeIndianPhone(custBal.party.phone)
+                    val custTxs = base.transactions.filter { it.partyId == custBal.party.id }
+                    val custBills = base.bills.filter { b ->
+                        b.customerId == custBal.party.id ||
+                            (custPhone10.isNotBlank() &&
+                                CustomerShareAndNotifyHelper.normalizeIndianPhone(b.customerPhone) == custPhone10)
+                    }
+                    val custOrders = extra.notes.filter { n ->
+                        n.customerId == custBal.party.id ||
+                            (custPhone10.isNotBlank() &&
+                                CustomerShareAndNotifyHelper.normalizeIndianPhone(n.customerPhone) == custPhone10)
+                    }
+                    val safeCatalog = base.products.map { pr ->
+                        CustomerOrderProduct(
+                            id = pr.id,
+                            name = pr.name,
+                            category = pr.category,
+                            unit = pr.unit,
+                            inStock = pr.stockQty > 0.0
+                        )
+                    }
+                    CustomerPortalState(
+                        customer = custBal,
+                        transactions = custTxs,
+                        bills = custBills,
+                        orders = custOrders,
+                        orderCatalog = safeCatalog
+                    )
+                } else null
+            }
         } else null
 
         if (isCustomerMode) {
@@ -200,7 +245,9 @@ class KiranaViewModel(
                 settings = base.settings,
                 customerPortal = customerPortalState,
                 loginError = extra.loginError,
-                snackbarMessage = misc.snack
+                snackbarMessage = misc.snack,
+                cloudStatus = cloud.status,
+                cloudMessage = cloud.message
             )
         } else {
             val totalUdharPending = partiesWithBal.sumOf { it.netBalance.coerceAtLeast(0.0) }
@@ -220,6 +267,12 @@ class KiranaViewModel(
             }.timeInMillis
 
             val todaySales = base.bills.filter { it.timestamp >= startOfDay }.sumOf { it.grandTotal }
+            val todayJama = base.transactions
+                .filter { it.timestamp >= startOfDay && it.type == TransactionType.JAMA.name }
+                .sumOf { it.amount }
+            val todayUdhar = base.transactions
+                .filter { it.timestamp >= startOfDay && it.type == TransactionType.UDHAR.name }
+                .sumOf { it.amount }
             val monthSales = base.bills.filter { it.timestamp >= startOfMonth }.sumOf { it.grandTotal }
             val lowStockCount = base.products.count { it.stockQty <= it.lowStockThreshold }
             val stockValue = base.products.sumOf { it.stockQty * it.purchasePrice }
@@ -236,6 +289,8 @@ class KiranaViewModel(
                 deviceSessions = extra.sessions,
                 totalUdhar = totalUdharPending,
                 totalJama = totalJamaReceived,
+                todayJama = todayJama,
+                todayUdhar = todayUdhar,
                 todaySales = todaySales,
                 monthSales = monthSales,
                 stockValuation = stockValue,
@@ -249,7 +304,13 @@ class KiranaViewModel(
                 loginError = extra.loginError,
                 limitReachedSessions = misc.limitSessions,
                 pendingDailyEmailCatchUp = misc.catchUp,
-                snackbarMessage = misc.snack
+                snackbarMessage = misc.snack,
+                cloudStatus = cloud.status,
+                cloudMessage = cloud.message,
+                cloudStaffEmails = cloud.storeDoc?.staffEmails.orEmpty(),
+                cloudOwnerEmail = cloud.storeDoc?.ownerEmail.orEmpty(),
+                isCloudOwner = cloud.isOwner,
+                cloudMemberCount = cloud.storeDoc?.memberUids?.size ?: 0
             )
         }
     }.stateIn(
@@ -321,7 +382,10 @@ class KiranaViewModel(
     fun dismissDailyCatchUp() { _pendingDailyCatchUp.value = false }
     fun consumePrefilledCustomer() { _prefilledBillCustomer.value = null }
     fun consumeNewlyAddedCustomer() { _newlyAddedCustomer.value = null }
-    fun dismissOwnerOrderAlert() { _ownerOrderAlertBanner.value = null }
+    fun dismissOwnerOrderAlert() {
+        _ownerOrderAlertBanner.value = null
+        repository.clearLiveAlert()
+    }
     fun clearLoginError() { _loginError.value = null }
 
     fun toggleDarkMode(enabled: Boolean) {
@@ -332,12 +396,20 @@ class KiranaViewModel(
         viewModelScope.launch { repository.setHindi(hindi) }
     }
 
+    fun setThemeStyle(style: AppThemeStyle) {
+        viewModelScope.launch {
+            repository.setThemeStyle(style.name)
+            _snackbar.value = "Theme changed to ${style.displayName}"
+        }
+    }
+
     fun login(loginId: String, password: String, memberName: String, role: String) {
         viewModelScope.launch {
             _loginError.value = null
             _limitReachedSessions.value = emptyList()
             when (val res = repository.attemptLogin(loginId, password, memberName, role)) {
                 is LoginResult.Success -> {
+                    repository.startOwnerCloudSync(viewModelScope)
                     _snackbar.value = "Welcome to Radha Swami General and Kirana Store!"
                 }
                 is LoginResult.CustomerSuccess -> {
@@ -346,9 +418,12 @@ class KiranaViewModel(
                 is LoginResult.InvalidCredentials -> {
                     _loginError.value = "Invalid Store ID or Password. Please try again."
                 }
+                is LoginResult.InvalidCredentialsWithMessage -> {
+                    _loginError.value = res.message
+                }
                 is LoginResult.DeviceLimitReached -> {
                     _limitReachedSessions.value = res.activeSessions
-                    _loginError.value = "Maximum 3 devices are already logged in. Remove a device slot below to continue."
+                    _loginError.value = "Maximum ${KiranaRepository.MAX_ACTIVE_DEVICES} devices are already logged in. Remove a device slot below to continue."
                 }
             }
         }
@@ -358,15 +433,49 @@ class KiranaViewModel(
         viewModelScope.launch {
             _loginError.value = null
             _limitReachedSessions.value = emptyList()
-            when (val res = repository.attemptCustomerLogin(mobile, password)) {
+            when (val res = repository.attemptCustomerLogin(mobile, password, viewModelScope)) {
                 is LoginResult.CustomerSuccess -> {
                     _snackbar.value = "Namaste ${res.customer.name}!"
+                }
+                is LoginResult.InvalidCredentialsWithMessage -> {
+                    _loginError.value = res.message
                 }
                 else -> {
                     _loginError.value = "Customer not found or wrong password. Enter registered Mobile & first 4 digits as password."
                 }
             }
         }
+    }
+
+    fun onGoogleAccountConnected() {
+        viewModelScope.launch {
+            val s = uiState.value.settings
+            if (s.loginRole != LoginRole.CUSTOMER.name) {
+                repository.startOwnerCloudSync(viewModelScope)
+                    .onSuccess { membership ->
+                        _snackbar.value = membership.message.ifBlank { "Live cloud sync active!" }
+                    }
+                    .onFailure { err ->
+                        _snackbar.value = "Cloud sync error: ${err.localizedMessage ?: "Try again"}"
+                    }
+            }
+        }
+    }
+
+    fun updateAuthorizedStaffEmails(rawEmails: List<String>) {
+        viewModelScope.launch {
+            repository.updateStaffEmails(rawEmails)
+                .onSuccess {
+                    _snackbar.value = "Authorized staff Gmail list updated! Devices can now share live store data."
+                }
+                .onFailure { err ->
+                    _snackbar.value = "Could not update staff list: ${err.localizedMessage ?: "Owner access required"}"
+                }
+        }
+    }
+
+    fun prepareCloudSignOut() {
+        repository.stopCloudSync()
     }
 
     fun removeDeviceSlot(deviceId: String) {
@@ -380,7 +489,7 @@ class KiranaViewModel(
     fun registerSecondOrThirdDevice(memberName: String, role: String) {
         viewModelScope.launch {
             val ok = repository.addSimulatedRemoteDevice(memberName, role)
-            _snackbar.value = if (ok) "$memberName ($role) joined store sync" else "Maximum 3 devices already active!"
+            _snackbar.value = if (ok) "$memberName ($role) joined store sync" else "Maximum ${KiranaRepository.MAX_ACTIVE_DEVICES} devices already active!"
         }
     }
 
@@ -390,8 +499,15 @@ class KiranaViewModel(
 
     fun triggerManualSync() {
         viewModelScope.launch {
-            repository.recordSyncTick()
-            _snackbar.value = "Store data refreshed & synced"
+            if (uiState.value.settings.loginRole != LoginRole.CUSTOMER.name &&
+                uiState.value.cloudStatus != CloudSyncStatus.SIGNED_OUT
+            ) {
+                repository.syncCloudNow(viewModelScope)
+                _snackbar.value = "Shared cloud database synced live!"
+            } else {
+                repository.recordSyncTick()
+                _snackbar.value = "Store data refreshed"
+            }
         }
     }
 
@@ -463,10 +579,33 @@ class KiranaViewModel(
                 pinned = true,
                 updatedBy = "Customer (${customer.name})"
             )
-            val orderId = repository.saveStickyNote(note)
-            _ownerOrderAlertBanner.value = "New order #$orderId from ${customer.name} (${note.expectedTime})"
-            _snackbar.value = "Order #$orderId placed! Store owner notified."
+            val orderId = repository.placeCustomerOrderCloudAware(customer, note)
+            _ownerOrderAlertBanner.value = "New order from ${customer.name} (${note.expectedTime})"
+            _snackbar.value = "Order placed! Store owner notified live."
             onPlaced(orderId)
+        }
+    }
+
+    fun submitCustomerPayment(
+        customer: PartyEntity,
+        amount: Double,
+        referenceOrNote: String,
+        isOnline: Boolean = true,
+        onResult: (Boolean) -> Unit
+    ) {
+        if (amount <= 0.0) return
+        viewModelScope.launch {
+            repository.submitCustomerPaymentCloudAware(customer, amount, referenceOrNote, isOnline)
+                .onSuccess {
+                    val modeLabel = if (isOnline) "UPI" else "Offline Cash"
+                    _ownerOrderAlertBanner.value = "$modeLabel Payment ₹${amount.toInt()} from ${customer.name} — verify!"
+                    _snackbar.value = "$modeLabel payment recorded & sent live to store owner!"
+                    onResult(true)
+                }
+                .onFailure { err ->
+                    _snackbar.value = "Could not record payment: ${err.localizedMessage ?: "Try again"}"
+                    onResult(false)
+                }
         }
     }
 
@@ -520,6 +659,17 @@ class KiranaViewModel(
         viewModelScope.launch {
             repository.deleteProduct(product)
             _snackbar.value = "${product.name} deleted"
+        }
+    }
+
+    fun loadFullKiranaCatalog() {
+        viewModelScope.launch {
+            val added = repository.loadFullKiranaCatalog()
+            _snackbar.value = if (added > 0) {
+                "Added $added kirana store items to stock!"
+            } else {
+                "All master kirana items are already in stock."
+            }
         }
     }
 
@@ -933,4 +1083,12 @@ private data class MiscSnapshot(
     val catchUp: Boolean,
     val snack: String?,
     val addedCustomer: PartyEntity?
+)
+
+private data class CloudSnapshot(
+    val status: CloudSyncStatus,
+    val message: String,
+    val storeDoc: CloudStoreDoc?,
+    val isOwner: Boolean,
+    val customerSnapshot: CloudCustomerSnapshot?
 )

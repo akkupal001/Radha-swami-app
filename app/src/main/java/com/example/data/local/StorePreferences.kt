@@ -29,7 +29,10 @@ data class AppSettings(
     val lastDailyWhatsappDate: String = "",
     val emailWebhookUrl: String = "",
     val whatsappWebhookUrl: String = "",
-    val lastAutoBackupNote: String = ""
+    val lastAutoBackupNote: String = "",
+    val cloudGoogleEmail: String = "",
+    val cloudCustomerPhone10: String = "",
+    val themeStyle: String = "EMERALD"
 )
 
 class StorePreferences(private val context: Context) {
@@ -51,6 +54,9 @@ class StorePreferences(private val context: Context) {
         val EMAIL_WEBHOOK_URL = stringPreferencesKey("email_webhook_url")
         val WHATSAPP_WEBHOOK_URL = stringPreferencesKey("whatsapp_webhook_url")
         val LAST_AUTO_BACKUP_NOTE = stringPreferencesKey("last_auto_backup_note")
+        val CLOUD_GOOGLE_EMAIL = stringPreferencesKey("cloud_google_email")
+        val CLOUD_CUSTOMER_PHONE10 = stringPreferencesKey("cloud_customer_phone10")
+        val THEME_STYLE = stringPreferencesKey("theme_style")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -71,7 +77,10 @@ class StorePreferences(private val context: Context) {
             lastDailyWhatsappDate = prefs[Keys.LAST_DAILY_WHATSAPP_DATE] ?: "",
             emailWebhookUrl = prefs[Keys.EMAIL_WEBHOOK_URL] ?: "",
             whatsappWebhookUrl = prefs[Keys.WHATSAPP_WEBHOOK_URL] ?: "",
-            lastAutoBackupNote = prefs[Keys.LAST_AUTO_BACKUP_NOTE] ?: ""
+            lastAutoBackupNote = prefs[Keys.LAST_AUTO_BACKUP_NOTE] ?: "",
+            cloudGoogleEmail = prefs[Keys.CLOUD_GOOGLE_EMAIL] ?: "",
+            cloudCustomerPhone10 = prefs[Keys.CLOUD_CUSTOMER_PHONE10] ?: "",
+            themeStyle = prefs[Keys.THEME_STYLE] ?: "EMERALD"
         )
     }
 
@@ -97,25 +106,35 @@ class StorePreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.HINDI] = enabled }
     }
 
+    suspend fun setThemeStyle(styleName: String) {
+        context.dataStore.edit { it[Keys.THEME_STYLE] = styleName }
+    }
+
     suspend fun setSessionLoggedIn(loggedIn: Boolean, memberName: String, deviceId: String) {
         context.dataStore.edit {
             it[Keys.LOGGED_IN] = loggedIn
             it[Keys.LOGIN_ROLE] = LoginRole.OWNER.name
             it[Keys.LOGGED_IN_CUSTOMER_ID] = 0L
+            it[Keys.CLOUD_CUSTOMER_PHONE10] = ""
             it[Keys.MEMBER_NAME] = memberName
             it[Keys.DEVICE_ID] = deviceId
             it[Keys.LAST_SYNC] = System.currentTimeMillis()
         }
     }
 
-    suspend fun setCustomerLoggedIn(customerId: Long, customerName: String) {
+    suspend fun setCustomerLoggedIn(customerId: Long, customerName: String, phone10: String = "") {
         context.dataStore.edit {
             it[Keys.LOGGED_IN] = true
             it[Keys.LOGIN_ROLE] = LoginRole.CUSTOMER.name
             it[Keys.LOGGED_IN_CUSTOMER_ID] = customerId
+            it[Keys.CLOUD_CUSTOMER_PHONE10] = phone10
             it[Keys.MEMBER_NAME] = customerName
             it[Keys.LAST_SYNC] = System.currentTimeMillis()
         }
+    }
+
+    suspend fun setCloudGoogleEmail(email: String) {
+        context.dataStore.edit { it[Keys.CLOUD_GOOGLE_EMAIL] = email.trim() }
     }
 
     suspend fun markSeeded() {

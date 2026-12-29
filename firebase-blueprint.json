@@ -1,0 +1,237 @@
+{
+  "entities": {
+    "Store": {
+      "title": "Store",
+      "description": "Shared cloud store document governing owner and up to 3 staff devices.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "storeName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "staffEmails": { "type": "array", "items": { "type": "string" } },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "storeName", "ownerUid", "ownerEmail", "staffEmails", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Party": {
+      "title": "Party",
+      "description": "Customer or supplier account in the shared store khata.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "phone10": { "type": "string" },
+        "address": { "type": "string" },
+        "partyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER"] },
+        "customerUid": { "type": "string" },
+        "lastAppLoginAt": { "type": "integer" },
+        "clientCreatedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "name", "phone", "phone10", "address", "partyType", "customerUid", "lastAppLoginAt", "clientCreatedAt", "createdAt", "updatedAt"]
+    },
+    "LedgerTransaction": {
+      "title": "LedgerTransaction",
+      "description": "Udhar or Jama entry tied to a party in the shared store.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "partyCloudId": { "type": "string" },
+        "partyPhone10": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "type": { "type": "string", "enum": ["UDHAR", "JAMA"] },
+        "amount": { "type": "number" },
+        "note": { "type": "string" },
+        "billNumber": { "type": "string" },
+        "attachmentNote": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "partyCloudId", "partyPhone10", "customerUid", "type", "amount", "note", "billNumber", "attachmentNote", "timestampMs", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Private store inventory item with purchase and selling prices (owner/staff only).",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "unit": { "type": "string" },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "barcode": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "name", "category", "unit", "purchasePrice", "sellingPrice", "stockQty", "lowStockThreshold", "barcode", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Price-free product availability mirror for customer ordering.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "unit": { "type": "string" },
+        "inStock": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "name", "category", "unit", "inStock", "createdAt", "updatedAt"]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Kacha or Pakka store bill accessible to owner/staff and the linked customer.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "billNumber": { "type": "string" },
+        "billType": { "type": "string", "enum": ["KACHA", "PAKKA"] },
+        "customerCloudId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerPhone10": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "itemsJson": { "type": "string" },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["CASH_PAID", "UPI_PAID", "UDHAR"] },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "billNumber", "billType", "customerCloudId", "customerName", "customerPhone", "customerPhone10", "customerUid", "itemsJson", "subtotal", "discountAmount", "gstAmount", "grandTotal", "paymentMode", "timestampMs", "createdAt", "updatedAt"]
+    },
+    "StickyNote": {
+      "title": "StickyNote",
+      "description": "Store order sticky note or customer-submitted order request.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "title": { "type": "string" },
+        "customerCloudId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerPhone10": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "itemsText": { "type": "string" },
+        "expectedTime": { "type": "string" },
+        "priorityColor": { "type": "string", "enum": ["AMBER", "MINT", "SKY", "ROSE"] },
+        "status": { "type": "string", "enum": ["PENDING", "PACKED", "SENT"] },
+        "pinned": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "title", "customerCloudId", "customerName", "customerPhone", "customerPhone10", "customerUid", "itemsText", "expectedTime", "priorityColor", "status", "pinned", "updatedBy", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "DeviceSession": {
+      "title": "DeviceSession",
+      "description": "Active owner or staff device session connected to the shared cloud store.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "role": { "type": "string" },
+        "email": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "loggedInAtMs": { "type": "integer" },
+        "lastSyncAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "memberName", "role", "email", "ownerUid", "loggedInAtMs", "lastSyncAtMs", "createdAt", "updatedAt"]
+    },
+    "CustomerInvite": {
+      "title": "CustomerInvite",
+      "description": "Single-document lookup record letting a customer link their Google account via mobile and 4-digit PIN.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "phone10": { "type": "string" },
+        "partyCloudId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "pinPrefix": { "type": "string" },
+        "netBalance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "phone10", "partyCloudId", "customerName", "customerUid", "pinPrefix", "netBalance", "createdAt", "updatedAt"]
+    },
+    "CustomerLink": {
+      "title": "CustomerLink",
+      "description": "Mapping between a customer's Google Auth UID and their store party record.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "uid": { "type": "string" },
+        "phone10": { "type": "string" },
+        "partyCloudId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "uid", "phone10", "partyCloudId", "customerName", "createdAt", "updatedAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Root store configuration and authorized member list."
+    },
+    "/stores/{storeId}/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/Party" },
+      "description": "Shared store customer and supplier khata accounts."
+    },
+    "/stores/{storeId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/LedgerTransaction" },
+      "description": "Shared store udhar and jama transactions."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Owner/staff-only inventory with purchase and selling prices."
+    },
+    "/stores/{storeId}/catalog/{productId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Price-free availability catalog for customer ordering."
+    },
+    "/stores/{storeId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Shared store bills accessible to owner/staff and the linked customer."
+    },
+    "/stores/{storeId}/sticky_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StickyNote" },
+      "description": "Order sticky notes and customer-submitted orders."
+    },
+    "/stores/{storeId}/device_sessions/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceSession" },
+      "description": "Active owner and staff device sessions."
+    },
+    "/stores/{storeId}/customer_invites/{phone10}": {
+      "schema": { "$ref": "#/entities/CustomerInvite" },
+      "description": "Single-doc customer linking records (list disallowed)."
+    },
+    "/stores/{storeId}/customer_links/{uid}": {
+      "schema": { "$ref": "#/entities/CustomerLink" },
+      "description": "Authenticated customer UID to party mapping."
+    }
+  }
+}

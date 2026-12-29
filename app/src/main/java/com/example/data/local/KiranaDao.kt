@@ -18,6 +18,12 @@ interface KiranaDao {
     @Query("SELECT * FROM parties")
     suspend fun getAllPartiesOnce(): List<PartyEntity>
 
+    @Query("SELECT * FROM parties WHERE id = :id LIMIT 1")
+    suspend fun getPartyById(id: Long): PartyEntity?
+
+    @Query("SELECT * FROM parties WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getPartyByCloudId(cloudId: String): PartyEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertParty(party: PartyEntity): Long
 
@@ -26,6 +32,9 @@ interface KiranaDao {
 
     @Delete
     suspend fun deleteParty(party: PartyEntity)
+
+    @Query("DELETE FROM parties WHERE cloudId = :cloudId")
+    suspend fun deletePartyByCloudId(cloudId: String)
 
     // Transactions
     @Query("SELECT * FROM transactions ORDER BY timestamp DESC")
@@ -37,11 +46,20 @@ interface KiranaDao {
     @Query("SELECT * FROM transactions")
     suspend fun getAllTransactionsOnce(): List<LedgerTransactionEntity>
 
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun getTransactionById(id: Long): LedgerTransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getTransactionByCloudId(cloudId: String): LedgerTransactionEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(tx: LedgerTransactionEntity): Long
 
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteTransactionById(id: Long)
+
+    @Query("DELETE FROM transactions WHERE cloudId = :cloudId")
+    suspend fun deleteTransactionByCloudId(cloudId: String)
 
     // Products
     @Query("SELECT * FROM products ORDER BY name ASC")
@@ -49,6 +67,12 @@ interface KiranaDao {
 
     @Query("SELECT * FROM products")
     suspend fun getAllProductsOnce(): List<ProductEntity>
+
+    @Query("SELECT * FROM products WHERE id = :id LIMIT 1")
+    suspend fun getProductById(id: Long): ProductEntity?
+
+    @Query("SELECT * FROM products WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getProductByCloudId(cloudId: String): ProductEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProduct(product: ProductEntity): Long
@@ -58,6 +82,9 @@ interface KiranaDao {
 
     @Delete
     suspend fun deleteProduct(product: ProductEntity)
+
+    @Query("DELETE FROM products WHERE cloudId = :cloudId")
+    suspend fun deleteProductByCloudId(cloudId: String)
 
     @Query("UPDATE products SET stockQty = MAX(0.0, stockQty + :delta), updatedAt = :timestamp WHERE id = :productId")
     suspend fun adjustStock(productId: Long, delta: Double, timestamp: Long = System.currentTimeMillis())
@@ -69,8 +96,14 @@ interface KiranaDao {
     @Query("SELECT * FROM bills")
     suspend fun getAllBillsOnce(): List<BillEntity>
 
+    @Query("SELECT * FROM bills WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getBillByCloudId(cloudId: String): BillEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBill(bill: BillEntity): Long
+
+    @Query("DELETE FROM bills WHERE cloudId = :cloudId")
+    suspend fun deleteBillByCloudId(cloudId: String)
 
     // Sticky Notes
     @Query("SELECT * FROM sticky_notes ORDER BY updatedAt DESC")
@@ -78,6 +111,9 @@ interface KiranaDao {
 
     @Query("SELECT * FROM sticky_notes")
     suspend fun getAllStickyNotesOnce(): List<StickyNoteEntity>
+
+    @Query("SELECT * FROM sticky_notes WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getStickyNoteByCloudId(cloudId: String): StickyNoteEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStickyNote(note: StickyNoteEntity): Long
@@ -88,7 +124,10 @@ interface KiranaDao {
     @Delete
     suspend fun deleteStickyNote(note: StickyNoteEntity)
 
-    // Device Sessions (max 3 concurrent)
+    @Query("DELETE FROM sticky_notes WHERE cloudId = :cloudId")
+    suspend fun deleteStickyNoteByCloudId(cloudId: String)
+
+    // Device Sessions (max 4 concurrent: owner + 3 shared devices)
     @Query("SELECT * FROM device_sessions ORDER BY loggedInAt ASC")
     fun observeDeviceSessions(): Flow<List<DeviceSessionEntity>>
 
@@ -113,7 +152,7 @@ interface KiranaDao {
         bill: BillEntity,
         lineItems: List<BillLineItem>,
         addToCustomerUdhar: Boolean
-    ): Long {
+    ): Pair<Long, LedgerTransactionEntity?> {
         val billId = insertBill(bill)
         val now = bill.timestamp
         for (item in lineItems) {
@@ -121,19 +160,20 @@ interface KiranaDao {
                 adjustStock(item.productId, -item.quantity, now)
             }
         }
+        var createdTx: LedgerTransactionEntity? = null
         if (addToCustomerUdhar && bill.customerId != null && bill.grandTotal > 0.0) {
-            insertTransaction(
-                LedgerTransactionEntity(
-                    partyId = bill.customerId,
-                    type = TransactionType.UDHAR.name,
-                    amount = bill.grandTotal,
-                    note = "${bill.billType} Bill #${bill.billNumber} (${lineItems.size} items)",
-                    billNumber = bill.billNumber,
-                    timestamp = now
-                )
+            val tx = LedgerTransactionEntity(
+                partyId = bill.customerId,
+                type = TransactionType.UDHAR.name,
+                amount = bill.grandTotal,
+                note = "${bill.billType} Bill #${bill.billNumber} (${lineItems.size} items)",
+                billNumber = bill.billNumber,
+                timestamp = now
             )
+            val txId = insertTransaction(tx)
+            createdTx = tx.copy(id = txId)
         }
-        return billId
+        return billId to createdTx
     }
 
     // Clear & Restore Backup

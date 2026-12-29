@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.DeviceSessionEntity
 import com.example.data.local.LoginRole
+import com.example.data.remote.CloudSyncStatus
 import com.example.data.repository.KiranaRepository
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalLedgerColors
@@ -50,6 +51,10 @@ fun LoginScreen(
     activeSessions: List<DeviceSessionEntity>,
     limitReachedSessions: List<DeviceSessionEntity>,
     loginError: String?,
+    googleEmail: String? = null,
+    cloudStatus: CloudSyncStatus = CloudSyncStatus.SIGNED_OUT,
+    cloudMessage: String = "",
+    onGoogleSignIn: () -> Unit = {},
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleLanguage: (Boolean) -> Unit,
     onLogin: (loginId: String, password: String, memberName: String, role: String) -> Unit,
@@ -108,7 +113,7 @@ fun LoginScreen(
                         Brush.verticalGradient(
                             listOf(
                                 MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                Color(0xFF063B32)
                             )
                         ),
                         shape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)
@@ -126,24 +131,23 @@ fun LoginScreen(
                     ) {
                         FilledTonalButton(
                             onClick = { onToggleLanguage(!isHindi) },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(36.dp).testTag("login_lang_toggle"),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("login_lang_toggle"),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.18f),
+                                containerColor = Color.White.copy(alpha = 0.16f),
                                 contentColor = Color.White
                             )
                         ) {
                             Icon(Icons.Default.Translate, contentDescription = "Language", modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isHindi) "EN" else "हिं", style = MaterialTheme.typography.labelMedium)
+                            Text(if (isHindi) "EN" else "हिं", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.width(8.dp))
                         IconButton(
                             onClick = { onToggleDarkMode(!isDarkMode) },
                             modifier = Modifier
-                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.18f))
+                                .background(Color.White.copy(alpha = 0.16f))
                                 .testTag("login_theme_toggle")
                         ) {
                             Icon(
@@ -155,12 +159,12 @@ fun LoginScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
-                            .size(96.dp)
+                            .size(92.dp)
                             .clip(RoundedCornerShape(24.dp))
-                            .border(3.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(24.dp))
+                            .border(2.5.dp, Color(0xFFF6C775), RoundedCornerShape(24.dp))
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.store_logo),
@@ -170,7 +174,7 @@ fun LoginScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         text = StoreInfo.NAME_EN,
                         style = MaterialTheme.typography.titleLarge,
@@ -181,16 +185,16 @@ fun LoginScreen(
                     Text(
                         text = StoreInfo.NAME_HI,
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = Color(0xFFFFDF9B),
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Surface(color = Color.White.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(50)) {
                         Text(
                             text = "Prop: ${StoreInfo.OWNER_EN} • ${StoreInfo.ADDRESS_EN}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -203,6 +207,56 @@ fun LoginScreen(
                     .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Live Cloud Database Connection Card (Shared across all devices)
+                Surface(
+                    color = when (cloudStatus) {
+                        CloudSyncStatus.SYNCED -> ledgerColors.jamaBg
+                        CloudSyncStatus.ACCESS_REQUIRED -> ledgerColors.lowStockBg
+                        CloudSyncStatus.ERROR -> ledgerColors.udharBg
+                        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (googleEmail != null) Icons.Default.CloudDone else Icons.Default.CloudSync,
+                            contentDescription = "Cloud Sync Status",
+                            tint = when (cloudStatus) {
+                                CloudSyncStatus.SYNCED -> ledgerColors.jama
+                                CloudSyncStatus.ACCESS_REQUIRED -> ledgerColors.lowStock
+                                CloudSyncStatus.ERROR -> ledgerColors.udhar
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (googleEmail != null) "Cloud Connected: $googleEmail" else "Connect Shared Cloud Database",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (cloudMessage.isNotBlank()) cloudMessage else "Sign in with Google so all 4 devices & customers share live updates.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (googleEmail == null) {
+                            Spacer(Modifier.width(6.dp))
+                            FilledTonalButton(
+                                onClick = onGoogleSignIn,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("login_google_signin_button")
+                            ) {
+                                Text("Google")
+                            }
+                        }
+                    }
+                }
+
                 // Role Switch: Owner / Store vs Customer
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilterChip(
@@ -315,7 +369,7 @@ fun LoginScreen(
                     if (limitReachedSessions.isNotEmpty()) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(16.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Active Devices (Max 3 Allowed):", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Active Devices (Max 4 Allowed):", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 limitReachedSessions.forEach { session ->
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(modifier = Modifier.weight(1f)) {

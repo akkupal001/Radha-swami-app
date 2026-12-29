@@ -33,17 +33,26 @@ import com.example.data.local.KiranaDatabase
 import com.example.data.local.LoginRole
 import com.example.data.local.PartyEntity
 import com.example.data.local.StorePreferences
+import com.example.data.remote.CloudStoreRepository
+import com.example.data.remote.CloudSyncEngine
+import com.example.data.remote.CloudSyncStatus
+import com.example.data.remote.GoogleAuthHelper
 import com.example.data.repository.KiranaRepository
 import com.example.ui.components.BillPreviewDialog
 import com.example.ui.components.CustomerUsageChartDialog
 import com.example.ui.components.ShareCustomerApkDialog
 import com.example.ui.components.StickyNotesDialog
 import com.example.ui.components.StoreTopBar
+import com.example.ui.components.ThemePickerDialog
 import com.example.ui.screens.*
+import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.KiranaTheme
 import com.example.util.AppCopy
 import com.example.util.DailyBackupHelper
 import com.example.viewmodel.KiranaViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 enum class MainTab { KHATA, STOCK, BILL, PROFILE }
@@ -57,73 +66,150 @@ class MainActivity : ComponentActivity() {
         val triggerDailyWhatsappFromNotif = intent?.getBooleanExtra("trigger_daily_whatsapp", false) == true
 
         setContent {
-            val viewModel: KiranaViewModel = viewModel(
-                factory = viewModelFactory {
-                    initializer {
-                        val app = checkNotNull(this[APPLICATION_KEY])
-                        val db = KiranaDatabase.getInstance(app)
-                        val prefs = StorePreferences(app)
-                        val repo = KiranaRepository(db.kiranaDao(), prefs)
-                        KiranaViewModel(repo)
-                    }
-                }
-            )
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val context = LocalContext.current
+            val scope = rememberCoroutineScope()
 
-            LaunchedEffect(uiState.isLoading, uiState.settings.auto11PmBackupEnabled) {
-                if (!uiState.isLoading) {
-                    DailyBackupHelper.scheduleDaily11PmAlarm(context, uiState.settings.auto11PmBackupEnabled)
+            var authUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { fbAuth ->
+                    authUser = fbAuth.currentUser
                 }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose { Firebase.auth.removeAuthStateListener(listener) }
             }
 
-            KiranaTheme(darkTheme = uiState.settings.isDarkMode) {
-                val snackbarHostState = remember { SnackbarHostState() }
-                LaunchedEffect(uiState.snackbarMessage) {
-                    uiState.snackbarMessage?.let { msg ->
-                        snackbarHostState.showSnackbar(msg)
-                        viewModel.clearSnackbar()
+            LaunchedEffect(Unit) {
+                GoogleAuthHelper.attemptAutoSignIn(context)
+            }
+
+            val authKey = authUser?.uid ?: "local_signed_out"
+            key(authKey) {
+                val viewModel: KiranaViewModel = viewModel(
+                    key = authKey,
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY])
+                            val db = KiranaDatabase.getInstance(app)
+                            val prefs = StorePreferences(app)
+                            val cloud = CloudStoreRepository(app)
+                            val syncEngine = CloudSyncEngine(db.kiranaDao(), prefs, cloud)
+                            val repo = KiranaRepository(db.kiranaDao(), prefs, cloud, syncEngine)
+                            KiranaViewModel(repo)
+                        }
+                    }
+                )
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                LaunchedEffect(authUser?.uid, uiState.isLoading, uiState.settings.loginRole) {
+                    if (authUser != null && !uiState.isLoading && uiState.settings.loginRole != LoginRole.CUSTOMER.name) {
+                        viewModel.onGoogleAccountConnected()
                     }
                 }
 
-                if (uiState.isLoading) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                LaunchedEffect(uiState.isLoading, uiState.settings.auto11PmBackupEnabled) {
+                    if (!uiState.isLoading) {
+                        DailyBackupHelper.scheduleDaily11PmAlarm(context, uiState.settings.auto11PmBackupEnabled)
                     }
-                } else if (!uiState.settings.isLoggedIn) {
-                    LoginScreen(
-                        isDarkMode = uiState.settings.isDarkMode,
-                        isHindi = uiState.settings.isHindi,
-                        activeSessions = uiState.deviceSessions,
-                        limitReachedSessions = uiState.limitReachedSessions,
-                        loginError = uiState.loginError,
-                        onToggleDarkMode = viewModel::toggleDarkMode,
-                        onToggleLanguage = viewModel::toggleLanguage,
-                        onLogin = viewModel::login,
-                        onCustomerLogin = viewModel::customerLogin,
-                        onClearLoginError = viewModel::clearLoginError,
-                        onRemoveDeviceSlot = viewModel::removeDeviceSlot,
-                        onImportBackupJson = viewModel::importBackupJson
-                    )
-                } else if (uiState.settings.loginRole == LoginRole.CUSTOMER.name && uiState.customerPortal != null) {
-                    CustomerPortalScreen(
-                        portal = uiState.customerPortal!!,
-                        isHindi = uiState.settings.isHindi,
-                        isDarkMode = uiState.settings.isDarkMode,
-                        snackbarHostState = snackbarHostState,
-                        onToggleLanguage = viewModel::toggleLanguage,
-                        onToggleDarkMode = viewModel::toggleDarkMode,
-                        onPlaceOrder = viewModel::placeCustomerOrder,
-                        onLogout = viewModel::logout
-                    )
-                } else {
-                    MainStoreApp(
-                        viewModel = viewModel,
-                        snackbarHostState = snackbarHostState,
-                        openStickyInitially = openStickyFromNotif,
-                        autoLaunchDailyEmail = triggerDailyEmailFromNotif,
-                        autoLaunchDailyWhatsapp = triggerDailyWhatsappFromNotif
-                    )
+                }
+
+                val onGoogleSignInClick: () -> Unit = {
+                    scope.launch {
+                        GoogleAuthHelper.signInInteractive(context)
+                            .onSuccess {
+                                viewModel.onGoogleAccountConnected()
+                            }
+                            .onFailure { err ->
+                                viewModel.showSnackbar(err.localizedMessage ?: "Google Sign-In failed")
+                            }
+                    }
+                }
+
+                val onGoogleSignOutClick: () -> Unit = {
+                    scope.launch {
+                        GoogleAuthHelper.signOut(context) {
+                            viewModel.prepareCloudSignOut()
+                        }
+                        viewModel.showSnackbar("Disconnected Google Cloud account")
+                    }
+                }
+
+                val activeThemeStyle = AppThemeStyle.fromName(uiState.settings.themeStyle)
+                var showGlobalThemePicker by remember { mutableStateOf(false) }
+
+                KiranaTheme(
+                    darkTheme = uiState.settings.isDarkMode,
+                    themeStyle = activeThemeStyle
+                ) {
+                    val snackbarHostState = remember { SnackbarHostState() }
+                    LaunchedEffect(uiState.snackbarMessage) {
+                        uiState.snackbarMessage?.let { msg ->
+                            snackbarHostState.showSnackbar(msg)
+                            viewModel.clearSnackbar()
+                        }
+                    }
+
+                    if (uiState.isLoading) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else if (!uiState.settings.isLoggedIn) {
+                        LoginScreen(
+                            isDarkMode = uiState.settings.isDarkMode,
+                            isHindi = uiState.settings.isHindi,
+                            activeSessions = uiState.deviceSessions,
+                            limitReachedSessions = uiState.limitReachedSessions,
+                            loginError = uiState.loginError,
+                            googleEmail = authUser?.email,
+                            cloudStatus = uiState.cloudStatus,
+                            cloudMessage = uiState.cloudMessage,
+                            onGoogleSignIn = onGoogleSignInClick,
+                            onToggleDarkMode = viewModel::toggleDarkMode,
+                            onToggleLanguage = viewModel::toggleLanguage,
+                            onLogin = viewModel::login,
+                            onCustomerLogin = viewModel::customerLogin,
+                            onClearLoginError = viewModel::clearLoginError,
+                            onRemoveDeviceSlot = viewModel::removeDeviceSlot,
+                            onImportBackupJson = viewModel::importBackupJson
+                        )
+                    } else if (uiState.settings.loginRole == LoginRole.CUSTOMER.name && uiState.customerPortal != null) {
+                        CustomerPortalScreen(
+                            portal = uiState.customerPortal!!,
+                            isHindi = uiState.settings.isHindi,
+                            isDarkMode = uiState.settings.isDarkMode,
+                            snackbarHostState = snackbarHostState,
+                            onToggleLanguage = viewModel::toggleLanguage,
+                            onToggleDarkMode = viewModel::toggleDarkMode,
+                            onOpenThemePicker = { showGlobalThemePicker = true },
+                            onPlaceOrder = viewModel::placeCustomerOrder,
+                            onSubmitPayment = { cust, amt, ref, isOnline, cb ->
+                                viewModel.submitCustomerPayment(cust, amt, ref, isOnline, cb)
+                            },
+                            onLogout = viewModel::logout
+                        )
+                    } else {
+                        MainStoreApp(
+                            viewModel = viewModel,
+                            snackbarHostState = snackbarHostState,
+                            openStickyInitially = openStickyFromNotif,
+                            autoLaunchDailyEmail = triggerDailyEmailFromNotif,
+                            autoLaunchDailyWhatsapp = triggerDailyWhatsappFromNotif,
+                            googleEmail = authUser?.email,
+                            onGoogleSignIn = onGoogleSignInClick,
+                            onGoogleSignOut = onGoogleSignOutClick,
+                            onOpenThemePicker = { showGlobalThemePicker = true }
+                        )
+                    }
+
+                    if (showGlobalThemePicker) {
+                        ThemePickerDialog(
+                            selectedTheme = activeThemeStyle,
+                            isDarkMode = uiState.settings.isDarkMode,
+                            isHindi = uiState.settings.isHindi,
+                            onSelectTheme = viewModel::setThemeStyle,
+                            onToggleDarkMode = viewModel::toggleDarkMode,
+                            onDismiss = { showGlobalThemePicker = false }
+                        )
+                    }
                 }
             }
         }
@@ -136,7 +222,11 @@ private fun MainStoreApp(
     snackbarHostState: SnackbarHostState,
     openStickyInitially: Boolean,
     autoLaunchDailyEmail: Boolean,
-    autoLaunchDailyWhatsapp: Boolean
+    autoLaunchDailyWhatsapp: Boolean,
+    googleEmail: String?,
+    onGoogleSignIn: () -> Unit,
+    onGoogleSignOut: () -> Unit,
+    onOpenThemePicker: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val copy = AppCopy(uiState.settings.isHindi)
@@ -191,9 +281,11 @@ private fun MainStoreApp(
                 isDarkMode = uiState.settings.isDarkMode,
                 lastSyncTime = uiState.settings.lastSyncTime,
                 pendingStickyCount = uiState.pendingStickyCount,
+                cloudStatus = uiState.cloudStatus,
                 onLogoClick = { showCustomerUsageChart = true },
                 onToggleLanguage = viewModel::toggleLanguage,
                 onToggleDarkMode = viewModel::toggleDarkMode,
+                onOpenThemePicker = onOpenThemePicker,
                 onOpenStickyNotes = { showStickyNotes = true },
                 onManualSync = viewModel::triggerManualSync
             )
@@ -385,6 +477,7 @@ private fun MainStoreApp(
                         onDeleteParty = viewModel::deleteParty,
                         onAddTransaction = viewModel::addTransaction,
                         onDeleteTransaction = viewModel::deleteTransaction,
+                        onOpenBill = { previewBill = it },
                         onShowSnackbar = viewModel::showSnackbar
                     )
 
@@ -397,6 +490,7 @@ private fun MainStoreApp(
                         onSetOutOfStock = viewModel::setOutOfStock,
                         onDeleteProduct = viewModel::deleteProduct,
                         onPinToOrderNote = viewModel::pinLowStockToStickyNote,
+                        onLoadFullCatalog = viewModel::loadFullKiranaCatalog,
                         onShowSnackbar = viewModel::showSnackbar
                     )
 
@@ -414,8 +508,13 @@ private fun MainStoreApp(
 
                     MainTab.PROFILE -> ProfileReportsScreen(
                         uiState = uiState,
+                        googleEmail = googleEmail,
+                        onGoogleSignIn = onGoogleSignIn,
+                        onGoogleSignOut = onGoogleSignOut,
+                        onUpdateStaffEmails = viewModel::updateAuthorizedStaffEmails,
                         onToggleDarkMode = viewModel::toggleDarkMode,
                         onToggleLanguage = viewModel::toggleLanguage,
+                        onSelectTheme = viewModel::setThemeStyle,
                         onManualSync = viewModel::triggerManualSync,
                         onAddDeviceSlot = viewModel::registerSecondOrThirdDevice,
                         onRemoveDeviceSlot = viewModel::removeDeviceSlot,

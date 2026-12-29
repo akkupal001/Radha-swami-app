@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -64,7 +67,9 @@ fun CustomerPortalScreen(
     snackbarHostState: SnackbarHostState,
     onToggleLanguage: (Boolean) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
+    onOpenThemePicker: () -> Unit = {},
     onPlaceOrder: (customer: PartyEntity, itemsText: String, expectedTime: String, onPlaced: (Long) -> Unit) -> Unit,
+    onSubmitPayment: (customer: PartyEntity, amount: Double, referenceOrNote: String, isOnline: Boolean, onResult: (Boolean) -> Unit) -> Unit = { _, _, _, _, cb -> cb(true) },
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -81,6 +86,7 @@ fun CustomerPortalScreen(
     var showUpiDialog by remember { mutableStateOf(false) }
     var previewBill by remember { mutableStateOf<BillEntity?>(null) }
     var lastPlacedOrderMessage by remember { mutableStateOf<String?>(null) }
+    var lastPaymentReceipt by remember { mutableStateOf<String?>(null) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -162,15 +168,18 @@ fun CustomerPortalScreen(
                             maxLines = 1
                         )
                     }
-                    FilledTonalButton(
-                        onClick = { onToggleLanguage(!isHindi) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
+                    IconButton(
+                        onClick = onOpenThemePicker,
+                        modifier = Modifier.testTag("customer_palette_button")
                     ) {
-                        Text(if (isHindi) "EN" else "हिं", style = MaterialTheme.typography.labelMedium)
+                        Icon(Icons.Default.Palette, contentDescription = "Change Color Theme", tint = MaterialTheme.colorScheme.primary)
                     }
-                    IconButton(onClick = { onToggleDarkMode(!isDarkMode) }) {
-                        Icon(if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode, contentDescription = "Theme")
+                    TextButton(
+                        onClick = { onToggleLanguage(!isHindi) },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+                    ) {
+                        Text(if (isHindi) "EN" else "हिं", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                     IconButton(
                         onClick = onLogout,
@@ -535,11 +544,71 @@ fun CustomerPortalScreen(
                                         color = if (netBal > 0) ledgerColors.udhar else ledgerColors.jama
                                     )
                                     Text("${customer.name} • ${customer.phone}", style = MaterialTheme.typography.bodySmall)
-                                    if (netBal > 0) {
-                                        FilledTonalButton(onClick = { showUpiDialog = true }) {
-                                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Pay Store via UPI QR")
+                                    Button(
+                                        onClick = { showUpiDialog = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("customer_pay_now_button")
+                                    ) {
+                                        Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (netBal > 0) {
+                                                if (isHindi) "भुगतान करें (ऑनलाइन / ऑफलाइन)" else "Make Payment (Online / Offline)"
+                                            } else {
+                                                if (isHindi) "अग्रिम भुगतान (ऑनलाइन / ऑफलाइन)" else "Pay Advance (Online / Offline)"
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (lastPaymentReceipt != null) {
+                            item {
+                                Surface(
+                                    color = ledgerColors.jamaBg,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("customer_payment_receipt_banner")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ledgerColors.jama)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = if (isHindi) "भुगतान दर्ज हुआ! दुकानदार को लाइव अपडेट मिला।" else "Payment Recorded! Store notified live.",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ledgerColors.jama
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    PdfReportHelper.sendSms(context, StoreInfo.PHONE, lastPaymentReceipt!!)
+                                                },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("customer_receipt_sms_button")
+                                            ) {
+                                                Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Send SMS", maxLines = 1)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    PdfReportHelper.openWhatsAppDirect(context, StoreInfo.PHONE, lastPaymentReceipt!!)
+                                                },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("customer_receipt_whatsapp_button")
+                                            ) {
+                                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("WhatsApp", maxLines = 1)
+                                            }
+                                            TextButton(
+                                                onClick = { lastPaymentReceipt = null },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("Done") }
                                         }
                                     }
                                 }
@@ -661,20 +730,225 @@ fun CustomerPortalScreen(
     }
 
     if (showUpiDialog) {
-        val payAmt = portal.customer.netBalance.coerceAtLeast(0.0)
+        val dueAmt = portal.customer.netBalance.coerceAtLeast(0.0)
+        var isOnlineMode by remember { mutableStateOf(true) }
+        var amountStr by remember { mutableStateOf(if (dueAmt > 0.0) String.format("%.0f", dueAmt) else "") }
+        var refOrNote by remember { mutableStateOf("") }
+        var isSubmitting by remember { mutableStateOf(false) }
+
+        val enteredAmt = amountStr.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
         val encoded = URLEncoder.encode(StoreInfo.NAME_EN, "UTF-8")
-        val upiUri = "upi://pay?pa=${StoreInfo.UPI_ID}&pn=$encoded&am=${String.format("%.2f", payAmt)}&cu=INR"
+        val upiUri = if (enteredAmt > 0.0) {
+            "upi://pay?pa=${StoreInfo.UPI_ID}&pn=$encoded&am=${String.format("%.2f", enteredAmt)}&cu=INR&tn=KhataPayment"
+        } else {
+            "upi://pay?pa=${StoreInfo.UPI_ID}&pn=$encoded&cu=INR&tn=KhataPayment"
+        }
+
         AlertDialog(
-            onDismissRequest = { showUpiDialog = false },
-            title = { Text("Pay Store via UPI") },
+            onDismissRequest = { if (!isSubmitting) showUpiDialog = false },
+            title = {
+                Text(
+                    text = if (isHindi) "भुगतान का तरीका चुनें" else "Make Payment to Store",
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UpiQrCodeView(upiLink = upiUri, modifier = Modifier.size(170.dp))
-                    Text("UPI ID: ${StoreInfo.UPI_ID}", fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold)
-                    Text("Amount: ${formatRupees(payAmt)}", fontFamily = JetBrainsMono)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Online vs Offline Selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = isOnlineMode,
+                            onClick = { isOnlineMode = true },
+                            leadingIcon = {
+                                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            label = {
+                                Text(if (isHindi) "ऑनलाइन (UPI)" else "Online (UPI)", maxLines = 1)
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("customer_pay_mode_online")
+                        )
+                        FilterChip(
+                            selected = !isOnlineMode,
+                            onClick = { isOnlineMode = false },
+                            leadingIcon = {
+                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            label = {
+                                Text(if (isHindi) "ऑफलाइन (नकद)" else "Offline (Cash)", maxLines = 1)
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("customer_pay_mode_offline")
+                        )
+                    }
+
+                    if (dueAmt > 0.0) {
+                        Text(
+                            text = if (isHindi) "बकाया राशि: ${formatRupees(dueAmt)}" else "Pending Due: ${formatRupees(dueAmt)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ledgerColors.udhar,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (dueAmt > 0.0) {
+                            FilterChip(
+                                selected = enteredAmt == dueAmt,
+                                onClick = { amountStr = String.format("%.0f", dueAmt) },
+                                label = { Text("Full ₹${dueAmt.toInt()}") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                        listOf(500, 1000, 2000).forEach { quick ->
+                            FilterChip(
+                                selected = enteredAmt.toInt() == quick,
+                                onClick = { amountStr = quick.toString() },
+                                label = { Text("₹$quick") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amountStr,
+                        onValueChange = { amountStr = it },
+                        label = { Text(if (isHindi) "भुगतान राशि (₹) *" else "Payment Amount (₹) *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("customer_payment_amount_input")
+                    )
+
+                    if (isOnlineMode) {
+                        UpiQrCodeView(
+                            upiLink = upiUri,
+                            modifier = Modifier.size(168.dp).testTag("customer_payment_qr_view")
+                        )
+                        Text(
+                            text = "UPI ID: ${StoreInfo.UPI_ID}",
+                            fontFamily = JetBrainsMono,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        FilledTonalButton(
+                            onClick = {
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(upiUri))
+                                    context.startActivity(intent)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("customer_open_upi_app_button")
+                        ) {
+                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isHindi) "UPI ऐप खोलें (GPay/PhonePe)" else "Open UPI App (GPay/PhonePe)")
+                        }
+
+                        OutlinedTextField(
+                            value = refOrNote,
+                            onValueChange = { refOrNote = it },
+                            label = { Text(if (isHindi) "UPI Ref / UTR नंबर (वैकल्पिक)" else "UPI Ref / UTR No. (Optional)") },
+                            placeholder = { Text("e.g., 436482192831") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("customer_payment_ref_input")
+                        )
+                        Text(
+                            text = if (isHindi)
+                                "भुगतान करने के बाद नीचे 'ऑनलाइन भुगतान हो गया' दबाएँ। आपका खाता और दुकानदार को तुरंत लाइव अपडेट मिलेगा।"
+                            else
+                                "After paying online, tap 'I Have Paid' below. Your Khata & store counters update live immediately.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = if (isHindi) "दुकान पर नकद भुगतान" else "Cash Paid at Store Counter",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = if (isHindi)
+                                        "यदि आपने दुकान पर नकद रुपये दे दिए हैं, तो नीचे लिखें और सबमिट करें। दुकानदार पुष्टि करते ही आपका बैलेंस अपडेट रहेगा।"
+                                    else
+                                        "If you paid cash at the shop counter or to a family member, submit below so the owner can verify and confirm immediately.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = refOrNote,
+                            onValueChange = { refOrNote = it },
+                            label = { Text(if (isHindi) "किसको दिया / नोट (वैकल्पिक)" else "Paid To / Note (Optional)") },
+                            placeholder = { Text(if (isHindi) "जैसे: अर्जुन जी को नकद दिया" else "e.g., Paid cash to Arjun at counter") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("customer_offline_note_input")
+                        )
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { showUpiDialog = false }) { Text("Close") } }
+            confirmButton = {
+                Button(
+                    enabled = enteredAmt > 0.0 && !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        onSubmitPayment(customer, enteredAmt, refOrNote, isOnlineMode) { ok ->
+                            isSubmitting = false
+                            if (ok) {
+                                showUpiDialog = false
+                                val modeText = if (isOnlineMode) "Online UPI" else "Offline Cash"
+                                val msg = buildString {
+                                    appendLine("$modeText Payment Receipt - ${StoreInfo.NAME_EN}")
+                                    appendLine("Customer: ${customer.name} (${customer.phone})")
+                                    appendLine("Amount Paid: ${formatRupees(enteredAmt)}")
+                                    if (refOrNote.isNotBlank()) {
+                                        appendLine(if (isOnlineMode) "UPI Ref: ${refOrNote.trim()}" else "Note: ${refOrNote.trim()}")
+                                    }
+                                    val newBal = portal.customer.netBalance - enteredAmt
+                                    appendLine(if (newBal > 0) "Remaining Due: ${formatRupees(newBal)}" else "Account Settled / Advance")
+                                    if (isOnlineMode) appendLine("Paid to: ${StoreInfo.UPI_ID}")
+                                }
+                                lastPaymentReceipt = msg
+                                currentTab = CustomerTab.MY_BILLS
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("customer_confirm_payment_button")
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        when {
+                            isOnlineMode -> if (isHindi) "ऑनलाइन भुगतान हो गया" else "I Have Paid (Online)"
+                            else -> if (isHindi) "ऑफलाइन भुगतान दर्ज करें" else "Submit Cash Payment"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = { showUpiDialog = false }
+                ) { Text(if (isHindi) "रद्द करें" else "Cancel") }
+            }
         )
     }
 

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,14 +18,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.*
+import com.example.ui.components.DailyDetailTab
+import com.example.ui.components.DailyDetailsDialog
 import com.example.ui.components.ShareCustomerApkDialog
 import com.example.ui.components.VoiceInputDialog
 import com.example.ui.theme.JetBrainsMono
@@ -47,6 +50,7 @@ fun KhataScreen(
     onDeleteParty: (PartyEntity) -> Unit,
     onAddTransaction: (partyId: Long, type: TransactionType, amount: Double, note: String, attachment: String) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
+    onOpenBill: (BillEntity) -> Unit = {},
     onShowSnackbar: (String) -> Unit
 ) {
     val isHindi = uiState.settings.isHindi
@@ -58,8 +62,9 @@ fun KhataScreen(
     var selectedPartyId by remember { mutableStateOf<Long?>(null) }
     var showAddPartyDialog by remember { mutableStateOf(false) }
     var shareApkCustomer by remember { mutableStateOf<PartyEntity?>(null) }
+    var dailyDialogTab by remember { mutableStateOf<DailyDetailTab?>(null) }
+    var selectedCalendarDateMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // Voice states
     var voiceTarget by remember { mutableStateOf<CustomerVoiceTarget?>(null) }
     var newPartyName by remember { mutableStateOf("") }
     var newPartyPhone by remember { mutableStateOf("") }
@@ -96,81 +101,156 @@ fun KhataScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 92.dp)
+            contentPadding = PaddingValues(top = 14.dp, bottom = 96.dp)
         ) {
-            // 2x2 KPI Dashboard Cards
+            // Single Luxury Theme-Adaptive Hero Summary Card (Clickable metrics + Calendar)
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        KpiCard(
-                            title = copy.totalUdhar,
-                            value = formatRupees(uiState.totalUdhar),
-                            bgColor = ledgerColors.udharBg,
-                            accentColor = ledgerColors.udhar,
-                            icon = Icons.Default.ArrowUpward,
-                            modifier = Modifier.weight(1f)
-                        )
-                        KpiCard(
-                            title = copy.totalJama,
-                            value = formatRupees(uiState.totalJama),
-                            bgColor = ledgerColors.jamaBg,
-                            accentColor = ledgerColors.jama,
-                            icon = Icons.Default.ArrowDownward,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        KpiCard(
-                            title = copy.todaySales,
-                            value = formatRupees(uiState.todaySales),
-                            bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                            accentColor = MaterialTheme.colorScheme.primary,
-                            icon = Icons.Default.ReceiptLong,
-                            modifier = Modifier.weight(1f)
-                        )
-                        KpiCard(
-                            title = copy.lowStock,
-                            value = "${uiState.lowStockCount} items",
-                            bgColor = ledgerColors.lowStockBg,
-                            accentColor = ledgerColors.lowStock,
-                            icon = Icons.Default.WarningAmber,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { onNavigateToStockLow() }
-                        )
+                val heroGradient = Brush.linearGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primary,
+                        ledgerColors.heroEnd
+                    )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(heroGradient)
+                        .padding(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { dailyDialogTab = DailyDetailTab.ALL_PENDING }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("hero_udhar_button")
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = copy.totalUdhar,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Icon(
+                                        Icons.Default.ChevronRight,
+                                        contentDescription = "Open Udhar Details",
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = formatRupees(uiState.totalUdhar),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = if (isHindi) "आज: ${formatRupees(uiState.todayUdhar)} • टैप करें" else "Today: ${formatRupees(uiState.todayUdhar)} • Tap",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilledTonalIconButton(
+                                    onClick = { dailyDialogTab = DailyDetailTab.SALES },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = Color.White.copy(alpha = 0.18f),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("home_calendar_button")
+                                ) {
+                                    Icon(Icons.Default.CalendarMonth, contentDescription = "View Previous Dates")
+                                }
+                                Surface(
+                                    color = if (uiState.lowStockCount > 0) Color(0xFFF6B756) else Color.White.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(50),
+                                    onClick = onNavigateToStockLow,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("khata_low_stock_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.WarningAmber,
+                                            contentDescription = null,
+                                            tint = if (uiState.lowStockCount > 0) Color(0xFF3E2400) else Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (isHindi) "${uiState.lowStockCount} कम" else "${uiState.lowStockCount} Low",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (uiState.lowStockCount > 0) Color(0xFF3E2400) else Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HeroMetric(
+                                label = copy.totalJama,
+                                value = formatRupees(uiState.totalJama),
+                                subValue = if (isHindi) "आज: ${formatRupees(uiState.todayJama)}" else "Today: ${formatRupees(uiState.todayJama)}",
+                                accent = Color(0xFF9DF0C8),
+                                onClick = { dailyDialogTab = DailyDetailTab.JAMA },
+                                modifier = Modifier.weight(1f).testTag("hero_jama_button")
+                            )
+                            HeroMetric(
+                                label = copy.todaySales,
+                                value = formatRupees(uiState.todaySales),
+                                subValue = if (isHindi) "पूरा विवरण ›" else "Full details ›",
+                                accent = Color(0xFFFFD892),
+                                onClick = { dailyDialogTab = DailyDetailTab.SALES },
+                                modifier = Modifier.weight(1f).testTag("hero_sales_button")
+                            )
+                        }
                     }
                 }
             }
 
-            // Owner Order Sticky Note Banner
+            // Compact Owner Order Sticky Notes Strip
             item {
                 val latestNote = uiState.stickyNotes.firstOrNull { it.status != StickyStatus.SENT.name }
                     ?: uiState.stickyNotes.firstOrNull()
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = ledgerColors.stickyAmber),
+                    colors = CardDefaults.cardColors(containerColor = ledgerColors.stickyAmber.copy(alpha = 0.85f)),
                     shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, ledgerColors.saffron.copy(alpha = 0.3f)),
+                    onClick = onOpenStickyNotes,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onOpenStickyNotes() }
                         .testTag("khata_sticky_banner")
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             Icons.Default.StickyNote2,
                             contentDescription = null,
                             tint = ledgerColors.saffron,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -183,27 +263,37 @@ fun KhataScreen(
                                 text = latestNote?.let {
                                     val cust = if (it.customerName.isNotBlank()) "(${it.customerName}) " else ""
                                     "${it.title} $cust• ${it.itemsText.replace('\n', ' ')}"
-                                } ?: "Tap to add customer order list by owner",
+                                } ?: if (isHindi) "नए ग्राहक ऑर्डर देखने या जोड़ने के लिए टैप करें" else "Tap to view or add customer orders",
                                 style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        AssistChip(
-                            onClick = onOpenStickyNotes,
-                            label = { Text("${uiState.pendingStickyCount}") }
-                        )
+                        Surface(
+                            color = ledgerColors.saffron,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "${uiState.pendingStickyCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Search Bar with Voice Search Mic Icon
+            // Airy Search Bar with Voice Search Mic Icon
             item {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text(if (isHindi) "नाम, नंबर या बोलकर खोजें..." else "Search customer or tap mic...") },
+                    placeholder = { Text(if (isHindi) "ग्राहक खोजें या बोलें..." else "Search customer or tap mic...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -226,6 +316,11 @@ fun KhataScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("search_party_input")
@@ -251,7 +346,8 @@ fun KhataScreen(
                         FilterChip(
                             selected = activeFilter == filter,
                             onClick = { activeFilter = filter },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(12.dp)
                         )
                     }
                 }
@@ -270,8 +366,8 @@ fun KhataScreen(
                             Icon(
                                 Icons.Default.PeopleOutline,
                                 contentDescription = null,
-                                modifier = Modifier.size(56.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                modifier = Modifier.size(52.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -287,132 +383,163 @@ fun KhataScreen(
                     val bal = item.netBalance
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(18.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        onClick = { selectedPartyId = item.party.id },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { selectedPartyId = item.party.id }
                             .testTag("party_card_${item.party.id}")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
+                        Column {
+                            Row(
                                 modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (item.party.partyType == PartyType.SUPPLIER.name)
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        else
-                                            MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = item.party.name.take(1).uppercase(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (item.party.partyType == PartyType.SUPPLIER.name)
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            else
+                                                MaterialTheme.colorScheme.primaryContainer
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(
-                                        text = item.party.name,
+                                        text = item.party.name.take(1).uppercase(),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
+                                        color = if (item.party.partyType == PartyType.SUPPLIER.name)
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        else
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = item.party.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (item.party.partyType == PartyType.SUPPLIER.name) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Supplier",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = item.lastNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (item.party.partyType == PartyType.SUPPLIER.name) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "Supplier",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                                    Text(
+                                        text = "${item.party.phone} • ${formatDateTime(item.lastTxTimestamp)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = formatRupees(kotlin.math.abs(bal)),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            bal > 0.0 -> ledgerColors.udhar
+                                            bal < 0.0 -> ledgerColors.jama
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         }
+                                    )
+                                    Surface(
+                                        color = when {
+                                            bal > 0.0 -> ledgerColors.udharBg
+                                            bal < 0.0 -> ledgerColors.jamaBg
+                                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                        },
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                bal > 0.0 -> if (isHindi) "उधार" else "Due"
+                                                bal < 0.0 -> if (isHindi) "जमा" else "Advance"
+                                                else -> if (isHindi) "बराबर" else "Settled"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = when {
+                                                bal > 0.0 -> ledgerColors.udhar
+                                                bal < 0.0 -> ledgerColors.jama
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
-                                Text(
-                                    text = item.lastNote,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${item.party.phone} • ${formatDateTime(item.lastTxTimestamp)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = formatRupees(kotlin.math.abs(bal)),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = JetBrainsMono,
-                                    fontWeight = FontWeight.Bold,
-                                    color = when {
-                                        bal > 0.0 -> ledgerColors.udhar
-                                        bal < 0.0 -> ledgerColors.jama
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                                Text(
-                                    text = when {
-                                        bal > 0.0 -> if (isHindi) "उधार बाकी" else "Udhar Due"
-                                        bal < 0.0 -> if (isHindi) "जमा" else "Advance"
-                                        else -> if (isHindi) "बराबर" else "Settled"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (bal > 0.0) ledgerColors.udhar else ledgerColors.jama
-                                )
-                            }
-                        }
                             if (item.party.partyType == PartyType.CUSTOMER.name && item.party.phone.isNotBlank()) {
                                 HorizontalDivider(
                                     modifier = Modifier.padding(horizontal = 14.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                 )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        .padding(horizontal = 14.dp, vertical = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = if (item.party.lastAppLoginAt > 0L) {
-                                            if (isHindi) "ऐप सक्रिय यूज़र" else "Active on Customer App"
-                                        } else {
-                                            if (isHindi) "व्हाट्सएप पर ऐप भेजें" else "Invite to Customer App"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (item.party.lastAppLoginAt > 0L) ledgerColors.jama else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    FilledTonalButton(
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (item.party.lastAppLoginAt > 0L) Icons.Default.VerifiedUser else Icons.Default.PhoneAndroid,
+                                            contentDescription = null,
+                                            tint = if (item.party.lastAppLoginAt > 0L) ledgerColors.jama else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (item.party.lastAppLoginAt > 0L) {
+                                                if (isHindi) "ऐप सक्रिय" else "Active on App"
+                                            } else {
+                                                if (isHindi) "ऐप भेजें" else "Invite to App"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (item.party.lastAppLoginAt > 0L) ledgerColors.jama else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
                                         onClick = { shareApkCustomer = item.party },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier
-                                            .heightIn(min = 38.dp)
+                                            .heightIn(min = 48.dp)
                                             .testTag("share_apk_card_${item.party.id}")
                                     ) {
                                         Icon(Icons.Default.Share, contentDescription = "Share APK on WhatsApp", modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = if (isHindi) "APK शेयर" else "Share APK",
-                                            style = MaterialTheme.typography.labelMedium
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
@@ -421,8 +548,8 @@ fun KhataScreen(
                     }
                 }
             }
+        }
 
-        // FAB to Add Customer/Supplier
         ExtendedFloatingActionButton(
             onClick = {
                 newPartyName = ""
@@ -464,6 +591,27 @@ fun KhataScreen(
         }
     }
 
+    dailyDialogTab?.let { initialTab ->
+        DailyDetailsDialog(
+            initialTab = initialTab,
+            initialDateMs = selectedCalendarDateMs,
+            parties = uiState.parties,
+            allTransactions = uiState.allTransactions,
+            allBills = uiState.bills,
+            isHindi = isHindi,
+            onDateChanged = { selectedCalendarDateMs = it },
+            onOpenBill = { bill ->
+                dailyDialogTab = null
+                onOpenBill(bill)
+            },
+            onOpenParty = { partyId ->
+                dailyDialogTab = null
+                selectedPartyId = partyId
+            },
+            onDismiss = { dailyDialogTab = null }
+        )
+    }
+
     shareApkCustomer?.let { targetCustomer ->
         ShareCustomerApkDialog(
             customer = targetCustomer,
@@ -479,11 +627,11 @@ fun KhataScreen(
             title = { Text(if (isHindi) "नया ग्राहक / व्यापारी जोड़ें" else "Add Customer / Supplier") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Single "Speak Customer Details" Mic Button
                     FilledTonalButton(
                         onClick = { voiceTarget = CustomerVoiceTarget.FULL_DETAILS },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("voice_customer_details_button")
                     ) {
                         Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -564,7 +712,6 @@ fun KhataScreen(
         )
     }
 
-    // Voice Input Dialog for Customer Actions 1 & 2
     voiceTarget?.let { target ->
         val (title, hint, suggestions) = when (target) {
             CustomerVoiceTarget.SEARCH -> Triple(
@@ -639,42 +786,54 @@ fun KhataScreen(
 }
 
 @Composable
-private fun KpiCard(
-    title: String,
+private fun HeroMetric(
+    label: String,
     value: String,
-    bgColor: Color,
-    accentColor: Color,
-    icon: ImageVector,
+    subValue: String,
+    accent: Color,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(18.dp),
-        modifier = modifier
+        color = Color.White.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(14.dp),
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 64.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.size(14.dp)
+                )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 fontFamily = JetBrainsMono,
                 fontWeight = FontWeight.Bold,
-                color = accentColor,
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = subValue,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1
             )
         }

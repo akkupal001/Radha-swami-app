@@ -324,16 +324,41 @@ fun PartyDetailOverlay(
                                         fontWeight = FontWeight.Bold,
                                         color = if (isUdhar) ledgerColors.udhar else ledgerColors.jama
                                     )
-                                    IconButton(
-                                        onClick = { onDeleteTransaction(tx.id) },
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.DeleteOutline,
-                                            contentDescription = "Delete Entry",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (party.phone.isNotBlank()) {
+                                            IconButton(
+                                                onClick = {
+                                                    val msg = PdfReportHelper.buildTransactionSmsMessage(
+                                                        partyName = party.name,
+                                                        type = if (isUdhar) TransactionType.UDHAR else TransactionType.JAMA,
+                                                        amount = tx.amount,
+                                                        updatedNetBalance = netBalance,
+                                                        note = tx.note,
+                                                        isHindi = isHindi
+                                                    )
+                                                    PdfReportHelper.sendSms(context, party.phone, msg)
+                                                },
+                                                modifier = Modifier.testTag("tx_sms_${tx.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Sms,
+                                                    contentDescription = "Send SMS",
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteTransaction(tx.id) },
+                                            modifier = Modifier.testTag("tx_delete_${tx.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete Entry",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -349,6 +374,7 @@ fun PartyDetailOverlay(
         var amountStr by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }
         var attachmentNote by remember { mutableStateOf("") }
+        var sendSmsOnSave by remember(party.phone) { mutableStateOf(party.phone.isNotBlank()) }
         val isUdhar = txType == TransactionType.UDHAR
 
         AlertDialog(
@@ -386,6 +412,51 @@ fun PartyDetailOverlay(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (party.phone.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Sms,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (isHindi) "मोबाइल पर SMS भेजें" else "Send SMS Alert",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = party.phone,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = sendSmsOnSave,
+                                    onCheckedChange = { sendSmsOnSave = it },
+                                    modifier = Modifier.testTag("tx_send_sms_switch")
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -393,8 +464,20 @@ fun PartyDetailOverlay(
                     onClick = {
                         val amt = amountStr.toDoubleOrNull() ?: 0.0
                         if (amt > 0.0) {
+                            val updatedBalance = if (isUdhar) netBalance + amt else netBalance - amt
                             onAddTransaction(txType, amt, note, attachmentNote)
                             showTxDialog = null
+                            if (sendSmsOnSave && party.phone.isNotBlank()) {
+                                val smsMsg = PdfReportHelper.buildTransactionSmsMessage(
+                                    partyName = party.name,
+                                    type = txType,
+                                    amount = amt,
+                                    updatedNetBalance = updatedBalance,
+                                    note = note.trim(),
+                                    isHindi = isHindi
+                                )
+                                PdfReportHelper.sendSms(context, party.phone, smsMsg)
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -402,7 +485,7 @@ fun PartyDetailOverlay(
                     ),
                     modifier = Modifier.testTag("tx_save_button")
                 ) {
-                    Text("Save Entry")
+                    Text(if (sendSmsOnSave && party.phone.isNotBlank()) (if (isHindi) "सेव + SMS" else "Save & SMS") else "Save Entry")
                 }
             },
             dismissButton = {

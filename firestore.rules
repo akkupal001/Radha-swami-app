@@ -1,0 +1,496 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isVerifiedOwnerEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'eng.akashpal@gmail.com';
+    }
+
+    function isStoreOwner(storeId) {
+      return isSignedIn()
+        && (
+          isVerifiedOwnerEmail()
+          || (
+            exists(/databases/$(database)/documents/stores/$(storeId))
+            && get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid
+          )
+        );
+    }
+
+    function isStoreMember(storeId) {
+      return isSignedIn()
+        && (
+          isVerifiedOwnerEmail()
+          || (
+            exists(/databases/$(database)/documents/stores/$(storeId))
+            && (
+              get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid
+              || request.auth.uid in get(/databases/$(database)/documents/stores/$(storeId)).data.memberUids
+            )
+          )
+        );
+    }
+
+    function isValidEmailList(listData) {
+      return listData is list && listData.size() <= 6;
+    }
+
+    function isValidMemberList(listData) {
+      return listData is list && listData.size() >= 1 && listData.size() <= 5;
+    }
+
+    function isValidTimestamps(data) {
+      return data.createdAt is timestamp
+        && data.createdAt <= request.time
+        && data.updatedAt is timestamp
+        && data.updatedAt <= request.time;
+    }
+
+    function isValidStore(data) {
+      return data.keys().hasAll([
+          'storeId', 'storeName', 'ownerUid', 'ownerEmail',
+          'staffEmails', 'memberUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'storeName', 'ownerUid', 'ownerEmail',
+          'staffEmails', 'memberUids', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 140
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerEmail is string && data.ownerEmail.size() <= 160
+        && isValidEmailList(data.staffEmails)
+        && isValidMemberList(data.memberUids)
+        && isValidTimestamps(data);
+    }
+
+    function isValidParty(data) {
+      return data.keys().hasAll([
+          'storeId', 'name', 'phone', 'phone10', 'address', 'partyType',
+          'customerUid', 'lastAppLoginAt', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'name', 'phone', 'phone10', 'address', 'partyType',
+          'customerUid', 'lastAppLoginAt', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() <= 30
+        && data.phone10 is string && data.phone10.size() <= 10
+        && data.address is string && data.address.size() <= 240
+        && data.partyType in ['CUSTOMER', 'SUPPLIER']
+        && data.customerUid is string && data.customerUid.size() <= 128
+        && data.lastAppLoginAt is int && data.lastAppLoginAt >= 0
+        && data.clientCreatedAt is int && data.clientCreatedAt >= 0
+        && isValidTimestamps(data);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'storeId', 'partyCloudId', 'partyPhone10', 'customerUid',
+          'type', 'amount', 'note', 'billNumber', 'attachmentNote',
+          'timestampMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'partyCloudId', 'partyPhone10', 'customerUid',
+          'type', 'amount', 'note', 'billNumber', 'attachmentNote',
+          'timestampMs', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.partyCloudId is string && data.partyCloudId.size() >= 1 && data.partyCloudId.size() <= 128
+        && data.partyPhone10 is string && data.partyPhone10.size() <= 10
+        && data.customerUid is string && data.customerUid.size() <= 128
+        && data.type in ['UDHAR', 'JAMA']
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
+        && data.note is string && data.note.size() <= 300
+        && data.billNumber is string && data.billNumber.size() <= 64
+        && data.attachmentNote is string && data.attachmentNote.size() <= 240
+        && data.timestampMs is int && data.timestampMs >= 0
+        && isValidTimestamps(data);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'storeId', 'name', 'category', 'unit', 'purchasePrice', 'sellingPrice',
+          'stockQty', 'lowStockThreshold', 'barcode', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'name', 'category', 'unit', 'purchasePrice', 'sellingPrice',
+          'stockQty', 'lowStockThreshold', 'barcode', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.category is string && data.category.size() <= 80
+        && data.unit is string && data.unit.size() <= 32
+        && data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 10000000
+        && data.sellingPrice is number && data.sellingPrice >= 0 && data.sellingPrice <= 10000000
+        && data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 10000000
+        && data.lowStockThreshold is number && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 1000000
+        && data.barcode is string && data.barcode.size() <= 64
+        && data.updatedAtMs is int && data.updatedAtMs >= 0
+        && isValidTimestamps(data);
+    }
+
+    function isValidCatalogItem(data) {
+      return data.keys().hasAll([
+          'storeId', 'name', 'category', 'unit', 'inStock', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'name', 'category', 'unit', 'inStock', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.category is string && data.category.size() <= 80
+        && data.unit is string && data.unit.size() <= 32
+        && data.inStock is bool
+        && isValidTimestamps(data);
+    }
+
+    function isValidBill(data) {
+      return data.keys().hasAll([
+          'storeId', 'billNumber', 'billType', 'customerCloudId', 'customerName',
+          'customerPhone', 'customerPhone10', 'customerUid', 'itemsJson',
+          'subtotal', 'discountAmount', 'gstAmount', 'grandTotal',
+          'paymentMode', 'timestampMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'billNumber', 'billType', 'customerCloudId', 'customerName',
+          'customerPhone', 'customerPhone10', 'customerUid', 'itemsJson',
+          'subtotal', 'discountAmount', 'gstAmount', 'grandTotal',
+          'paymentMode', 'timestampMs', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.billNumber is string && data.billNumber.size() >= 1 && data.billNumber.size() <= 64
+        && data.billType in ['KACHA', 'PAKKA']
+        && data.customerCloudId is string && data.customerCloudId.size() <= 128
+        && data.customerName is string && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() <= 30
+        && data.customerPhone10 is string && data.customerPhone10.size() <= 10
+        && data.customerUid is string && data.customerUid.size() <= 128
+        && data.itemsJson is string && data.itemsJson.size() <= 20000
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000000
+        && data.gstAmount is number && data.gstAmount >= 0 && data.gstAmount <= 100000000
+        && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 100000000
+        && data.paymentMode in ['CASH_PAID', 'UPI_PAID', 'UDHAR']
+        && data.timestampMs is int && data.timestampMs >= 0
+        && isValidTimestamps(data);
+    }
+
+    function isValidStickyNote(data) {
+      return data.keys().hasAll([
+          'storeId', 'title', 'customerCloudId', 'customerName', 'customerPhone',
+          'customerPhone10', 'customerUid', 'itemsText', 'expectedTime',
+          'priorityColor', 'status', 'pinned', 'updatedBy', 'updatedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'title', 'customerCloudId', 'customerName', 'customerPhone',
+          'customerPhone10', 'customerUid', 'itemsText', 'expectedTime',
+          'priorityColor', 'status', 'pinned', 'updatedBy', 'updatedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.customerCloudId is string && data.customerCloudId.size() <= 128
+        && data.customerName is string && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() <= 30
+        && data.customerPhone10 is string && data.customerPhone10.size() <= 10
+        && data.customerUid is string && data.customerUid.size() <= 128
+        && data.itemsText is string && data.itemsText.size() >= 1 && data.itemsText.size() <= 4000
+        && data.expectedTime is string && data.expectedTime.size() <= 120
+        && data.priorityColor in ['AMBER', 'MINT', 'SKY', 'ROSE']
+        && data.status in ['PENDING', 'PACKED', 'SENT']
+        && data.pinned is bool
+        && data.updatedBy is string && data.updatedBy.size() <= 120
+        && data.updatedAtMs is int && data.updatedAtMs >= 0
+        && isValidTimestamps(data);
+    }
+
+    function isValidDeviceSession(data) {
+      return data.keys().hasAll([
+          'storeId', 'memberName', 'role', 'email', 'ownerUid',
+          'loggedInAtMs', 'lastSyncAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'memberName', 'role', 'email', 'ownerUid',
+          'loggedInAtMs', 'lastSyncAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 60
+        && data.email is string && data.email.size() <= 160
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.loggedInAtMs is int && data.loggedInAtMs >= 0
+        && data.lastSyncAtMs is int && data.lastSyncAtMs >= 0
+        && isValidTimestamps(data);
+    }
+
+    function isValidCustomerInvite(data) {
+      return data.keys().hasAll([
+          'storeId', 'phone10', 'partyCloudId', 'customerName',
+          'customerUid', 'pinPrefix', 'netBalance', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'phone10', 'partyCloudId', 'customerName',
+          'customerUid', 'pinPrefix', 'netBalance', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.phone10 is string && data.phone10.size() == 10 && data.phone10.matches('^[0-9]{10}$')
+        && data.partyCloudId is string && data.partyCloudId.size() >= 1 && data.partyCloudId.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerUid is string && data.customerUid.size() <= 128
+        && data.pinPrefix is string && data.pinPrefix.size() == 4 && data.pinPrefix.matches('^[0-9]{4}$')
+        && data.netBalance is number && data.netBalance >= -100000000 && data.netBalance <= 100000000
+        && isValidTimestamps(data);
+    }
+
+    function isValidCustomerLink(data) {
+      return data.keys().hasAll([
+          'storeId', 'uid', 'phone10', 'partyCloudId', 'customerName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'uid', 'phone10', 'partyCloudId', 'customerName', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 64
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.phone10 is string && data.phone10.size() == 10 && data.phone10.matches('^[0-9]{10}$')
+        && data.partyCloudId is string && data.partyCloudId.size() >= 1 && data.partyCloudId.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && isValidTimestamps(data);
+    }
+
+    match /stores/{storeId} {
+      allow get: if isSignedIn() && isValidId(storeId) && (
+        resource == null
+        || isVerifiedOwnerEmail()
+        || existing().ownerUid == request.auth.uid
+        || request.auth.uid in existing().memberUids
+        || (request.auth.token.email_verified == true && request.auth.token.email in existing().staffEmails)
+      );
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(storeId)
+        && isValidStore(incoming())
+        && incoming().storeId == storeId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().memberUids == [request.auth.uid];
+
+      allow update: if isSignedIn()
+        && isValidId(storeId)
+        && isValidStore(incoming())
+        && incoming().storeId == existing().storeId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            (isVerifiedOwnerEmail() || existing().ownerUid == request.auth.uid)
+            && incoming().ownerUid == existing().ownerUid
+          )
+          || (
+            request.auth.token.email_verified == true
+            && request.auth.token.email in existing().staffEmails
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && request.auth.uid in incoming().memberUids
+            && incoming().memberUids.size() <= 5
+          )
+        );
+
+      allow delete: if false;
+
+      match /parties/{partyId} {
+        allow get: if isValidId(storeId) && isValidId(partyId) && (
+          isStoreMember(storeId)
+          || (isSignedIn() && existing().customerUid == request.auth.uid)
+        );
+        allow list: if isValidId(storeId) && isStoreMember(storeId);
+        allow create: if isValidId(storeId) && isValidId(partyId)
+          && isStoreMember(storeId)
+          && isValidParty(incoming())
+          && incoming().storeId == storeId;
+        allow update: if isValidId(storeId) && isValidId(partyId)
+          && isStoreMember(storeId)
+          && isValidParty(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(partyId) && isStoreMember(storeId);
+      }
+
+      match /transactions/{txId} {
+        allow get, list: if isValidId(storeId) && (
+          isStoreMember(storeId)
+          || (isSignedIn() && existing().customerUid == request.auth.uid)
+        );
+        allow create: if isValidId(storeId) && isValidId(txId)
+          && isValidTransaction(incoming())
+          && incoming().storeId == storeId
+          && (
+            isStoreMember(storeId)
+            || (
+              isSignedIn()
+              && incoming().customerUid == request.auth.uid
+              && incoming().type == 'JAMA'
+              && incoming().amount > 0
+              && incoming().amount <= 1000000
+              && incoming().attachmentNote in ['CUSTOMER_UPI_PENDING', 'CUSTOMER_CASH_PENDING']
+            )
+          );
+        allow update: if isValidId(storeId) && isValidId(txId)
+          && isStoreMember(storeId)
+          && isValidTransaction(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(txId) && isStoreMember(storeId);
+      }
+
+      match /products/{productId} {
+        allow get, list: if isValidId(storeId) && isStoreMember(storeId);
+        allow create: if isValidId(storeId) && isValidId(productId)
+          && isStoreMember(storeId)
+          && isValidProduct(incoming())
+          && incoming().storeId == storeId;
+        allow update: if isValidId(storeId) && isValidId(productId)
+          && isStoreMember(storeId)
+          && isValidProduct(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(productId) && isStoreMember(storeId);
+      }
+
+      match /catalog/{productId} {
+        allow get, list: if isValidId(storeId) && isSignedIn();
+        allow create: if isValidId(storeId) && isValidId(productId)
+          && isStoreMember(storeId)
+          && isValidCatalogItem(incoming())
+          && incoming().storeId == storeId;
+        allow update: if isValidId(storeId) && isValidId(productId)
+          && isStoreMember(storeId)
+          && isValidCatalogItem(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(productId) && isStoreMember(storeId);
+      }
+
+      match /bills/{billId} {
+        allow get, list: if isValidId(storeId) && (
+          isStoreMember(storeId)
+          || (isSignedIn() && existing().customerUid == request.auth.uid)
+        );
+        allow create: if isValidId(storeId) && isValidId(billId)
+          && isStoreMember(storeId)
+          && isValidBill(incoming())
+          && incoming().storeId == storeId;
+        allow update: if isValidId(storeId) && isValidId(billId)
+          && isStoreMember(storeId)
+          && isValidBill(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(billId) && isStoreMember(storeId);
+      }
+
+      match /sticky_notes/{noteId} {
+        allow get, list: if isValidId(storeId) && (
+          isStoreMember(storeId)
+          || (isSignedIn() && existing().customerUid == request.auth.uid)
+        );
+        allow create: if isValidId(storeId) && isValidId(noteId)
+          && isValidStickyNote(incoming())
+          && incoming().storeId == storeId
+          && (
+            isStoreMember(storeId)
+            || (isSignedIn() && incoming().customerUid == request.auth.uid && incoming().status == 'PENDING')
+          );
+        allow update: if isValidId(storeId) && isValidId(noteId)
+          && isStoreMember(storeId)
+          && isValidStickyNote(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(noteId) && isStoreMember(storeId);
+      }
+
+      match /device_sessions/{deviceId} {
+        allow get, list: if isValidId(storeId) && isStoreMember(storeId);
+        allow create: if isValidId(storeId) && isValidId(deviceId)
+          && isStoreMember(storeId)
+          && isValidDeviceSession(incoming())
+          && incoming().storeId == storeId;
+        allow update: if isValidId(storeId) && isValidId(deviceId)
+          && isStoreMember(storeId)
+          && isValidDeviceSession(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(deviceId) && isStoreMember(storeId);
+      }
+
+      match /customer_invites/{phone10} {
+        allow get: if isValidId(storeId) && isValidId(phone10) && isSignedIn();
+        allow list: if isValidId(storeId) && isStoreMember(storeId);
+        allow create: if isValidId(storeId) && isValidId(phone10)
+          && isStoreMember(storeId)
+          && isValidCustomerInvite(incoming())
+          && incoming().storeId == storeId
+          && incoming().phone10 == phone10;
+        allow update: if isValidId(storeId) && isValidId(phone10)
+          && isValidCustomerInvite(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().phone10 == existing().phone10
+          && incoming().createdAt == existing().createdAt
+          && (
+            isStoreMember(storeId)
+            || (
+              isSignedIn()
+              && existing().customerUid == ''
+              && incoming().customerUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['customerUid', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(storeId) && isValidId(phone10) && isStoreMember(storeId);
+      }
+
+      match /customer_links/{uid} {
+        allow get: if isValidId(storeId) && isValidId(uid) && (
+          isStoreMember(storeId)
+          || (isSignedIn() && request.auth.uid == uid)
+        );
+        allow list: if isValidId(storeId) && isStoreMember(storeId);
+        allow create: if isValidId(storeId) && isValidId(uid)
+          && isSignedIn()
+          && request.auth.uid == uid
+          && isValidCustomerLink(incoming())
+          && incoming().storeId == storeId
+          && incoming().uid == uid;
+        allow update: if isValidId(storeId) && isValidId(uid)
+          && isSignedIn()
+          && request.auth.uid == uid
+          && isValidCustomerLink(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(storeId) && isValidId(uid) && isStoreMember(storeId);
+      }
+    }
+  }
+}

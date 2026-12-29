@@ -34,6 +34,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.*
+import com.example.data.remote.CloudSyncStatus
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalLedgerColors
 import com.example.util.*
@@ -44,9 +45,11 @@ fun StoreTopBar(
     isDarkMode: Boolean,
     lastSyncTime: Long,
     pendingStickyCount: Int,
+    cloudStatus: CloudSyncStatus = CloudSyncStatus.SIGNED_OUT,
     onLogoClick: () -> Unit = {},
     onToggleLanguage: (Boolean) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
+    onOpenThemePicker: () -> Unit = {},
     onOpenStickyNotes: () -> Unit,
     onManualSync: () -> Unit
 ) {
@@ -62,7 +65,7 @@ fun StoreTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
@@ -91,18 +94,33 @@ fun StoreTopBar(
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { onManualSync() }
                 ) {
+                    val statusColor = when (cloudStatus) {
+                        CloudSyncStatus.SYNCED -> ledgerColors.jama
+                        CloudSyncStatus.CONNECTING -> ledgerColors.saffron
+                        CloudSyncStatus.ACCESS_REQUIRED -> ledgerColors.lowStock
+                        CloudSyncStatus.ERROR -> ledgerColors.udhar
+                        CloudSyncStatus.SIGNED_OUT -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    }
+                    val statusText = when (cloudStatus) {
+                        CloudSyncStatus.SYNCED -> "Live • ${formatTimeOnly(lastSyncTime)}"
+                        CloudSyncStatus.CONNECTING -> "Connecting..."
+                        CloudSyncStatus.ACCESS_REQUIRED -> "Staff Access"
+                        CloudSyncStatus.ERROR -> "Retry Sync"
+                        CloudSyncStatus.SIGNED_OUT -> "Offline • Sync"
+                    }
                     Box(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(ledgerColors.jama)
+                            .background(statusColor)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "${copy.syncedLabel} ${formatTimeOnly(lastSyncTime)}",
+                        text = statusText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -129,30 +147,31 @@ fun StoreTopBar(
                 }
             }
 
+            // Color Theme Picker Button
+            IconButton(
+                onClick = onOpenThemePicker,
+                modifier = Modifier.testTag("topbar_palette_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Palette,
+                    contentDescription = "Change Color Theme",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+
             // Language Toggle EN / हिं
-            FilledTonalButton(
+            TextButton(
                 onClick = { onToggleLanguage(!isHindi) },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                 modifier = Modifier
-                    .height(34.dp)
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
                     .testTag("topbar_lang_toggle")
             ) {
                 Text(
                     text = if (isHindi) "EN" else "हिं",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
-                )
-            }
-
-            // Dark/Light Mode Toggle
-            IconButton(
-                onClick = { onToggleDarkMode(!isDarkMode) },
-                modifier = Modifier.testTag("topbar_theme_toggle")
-            ) {
-                Icon(
-                    imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
-                    contentDescription = "Toggle Dark/Light Theme",
-                    tint = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -403,10 +422,59 @@ fun BillPreviewDialog(
                             }
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color(0xFFCBD5E1))
+                            val billUpiAmount = "%.2f".format(bill.grandTotal)
+                            val billUpiLink = "upi://pay?pa=${StoreInfo.UPI_ID}&pn=${java.net.URLEncoder.encode(StoreInfo.NAME_EN, "UTF-8")}&am=$billUpiAmount&cu=INR&tn=${java.net.URLEncoder.encode("Bill ${bill.billNumber}", "UTF-8")}"
+                            Surface(
+                                color = Color(0xFFF3F8F6),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, Color(0xFF0A5C4E).copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    UpiQrCodeView(
+                                        upiLink = billUpiLink,
+                                        modifier = Modifier
+                                            .size(96.dp)
+                                            .testTag("bill_preview_upi_qr")
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = if (bill.paymentMode == PaymentMode.UPI_PAID.name) "Paid Online via UPI" else "Scan to Pay Online (UPI)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0A5C4E)
+                                        )
+                                        Text(
+                                            text = StoreInfo.UPI_ID,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = JetBrainsMono,
+                                            color = Color(0xFF0F172A)
+                                        )
+                                        Text(
+                                            text = "Amount: ${formatRupees(bill.grandTotal)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0A5C4E)
+                                        )
+                                        Text(
+                                            text = "GPay • PhonePe • Paytm • BHIM",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF56635E)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
                             Text(
                                 text = StoreInfo.FOOTER_EN,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xFF0F766E),
+                                color = Color(0xFF0A5C4E),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -419,8 +487,25 @@ fun BillPreviewDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (bill.customerPhone.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                val smsMsg = PdfReportHelper.buildBillSmsMessage(bill = bill, isHindi = isHindi)
+                                PdfReportHelper.sendSms(context, bill.customerPhone, smsMsg)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .heightIn(min = 48.dp)
+                                .testTag("bill_send_sms")
+                        ) {
+                            Icon(Icons.Default.Sms, contentDescription = "Send SMS", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("SMS", maxLines = 1)
+                        }
+                    }
                     OutlinedButton(
                         onClick = {
                             val text = PdfReportHelper.buildBillShareText(bill)
@@ -430,13 +515,14 @@ fun BillPreviewDialog(
                                 PdfReportHelper.shareTextOnWhatsApp(context, null, text)
                             }
                         },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("bill_share_whatsapp")
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(copy.shareWhatsapp, maxLines = 1)
                     }
                     Button(
@@ -444,9 +530,10 @@ fun BillPreviewDialog(
                             val pdfFile = PdfReportHelper.createBillPdf(context, bill)
                             PdfReportHelper.printPdfFile(context, pdfFile, "Bill_${bill.billNumber}")
                         },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("bill_print_pdf")
                     ) {
                         Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
